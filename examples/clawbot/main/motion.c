@@ -3,11 +3,11 @@
 #include <math.h>
 #include <string.h>
 
-#define STILL_GYRO_DPS     8.0f  /* wide enough to re-lock after a bad boot bias */
-#define STILL_ACC_MIN_G    0.90f
-#define STILL_ACC_MAX_G    1.10f
-#define STILL_SAMPLES      10
-#define BIAS_TRACK_ALPHA   0.05f
+#define STILL_GYRO_DPS     15.0f  /* wide enough to re-lock after a bad boot bias */
+#define STILL_ACC_MIN_G    0.85f
+#define STILL_ACC_MAX_G    1.15f
+#define STILL_SAMPLES      5
+#define BIAS_TRACK_ALPHA   0.10f
 #define PLANE_LP_ALPHA     0.05f
 
 static void normalize3(float v[3])

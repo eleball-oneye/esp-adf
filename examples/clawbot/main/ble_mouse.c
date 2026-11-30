@@ -238,6 +238,13 @@ static void on_sync(void)
         ESP_LOGE(TAG, "ensure addr rc=%d", rc);
         return;
     }
+    ble_uuid16_t svc = BLE_UUID16_INIT(0x1812);
+    ble_uuid16_t chr = BLE_UUID16_INIT(0x2A4D);
+    ble_uuid16_t boot = BLE_UUID16_INIT(0x2A33);
+    ble_gatts_find_chr(&svc.u, &chr.u, NULL, &s_report_handle);
+    ble_gatts_find_chr(&svc.u, &boot.u, NULL, &s_boot_handle);
+    ESP_LOGI(TAG, "handles report=%u boot=%u", s_report_handle, s_boot_handle);
+
     rc = ble_hs_id_infer_auto(0, &s_own_addr_type);
     if (rc != 0) {
         ESP_LOGE(TAG, "infer addr rc=%d", rc);
@@ -280,7 +287,6 @@ void ble_mouse_init(ble_mouse_callbacks_t cb)
         ESP_LOGE(TAG, "gatt add rc=%d", rc);
         return;
     }
-    ESP_LOGI(TAG, "HID report handle=%u boot=%u", s_report_handle, s_boot_handle);
 
     nimble_port_freertos_init(host_task);
 }

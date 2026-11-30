@@ -51,7 +51,7 @@ static const char *TAG = "clawbot";
 #define SCROLL_DEG          6.0f    /* displacement that turns a press into scroll */
 #define STANDBY_MS          300.0f  /* hold without motion -> standby (no toggle) */
 #define WHEEL_DEG_PER_TICK  6.0f
-#define CURSOR_GAIN_DEFAULT 20.0f   /* pixels per degree, tunable at runtime */
+#define CURSOR_GAIN_DEFAULT 1.0f   /* pixels per degree, tunable at runtime */
 #define CURSOR_MAX_STEP     40.0f
 
 /* Set to 1 to print the CSV stream, 0 to keep the console quiet. */
@@ -294,8 +294,8 @@ static void enter_sleep(const char *reason);
 static void on_ble_config(uint16_t gain_x10, uint8_t action)
 {
     if (action == 0xFF) {
-        if (gain_x10 < 10) gain_x10 = 10;
-        if (gain_x10 > 200) gain_x10 = 200;
+        if (gain_x10 < 5) gain_x10 = 5;
+        if (gain_x10 > 100) gain_x10 = 100;
         s_gain = gain_x10 / 10.0f;
         printf("EVT,gain,%.1f\n", (double)s_gain);
     } else {

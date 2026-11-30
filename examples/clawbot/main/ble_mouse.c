@@ -74,7 +74,7 @@ static ble_uuid16_t s_hid_uuid = BLE_UUID16_INIT(0x1812);
 
 
 /* ---- vendor config service 0xFFF0 / 0xFFF1 (app -> firmware) ---- */
-static uint16_t s_gain_x10 = 100;
+static uint16_t s_gain_x10 = 10;
 static uint8_t s_action;
 
 static int cfg_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)

@@ -3,11 +3,11 @@
 #include <math.h>
 #include <string.h>
 
-#define STILL_GYRO_DPS     6.0f  /* wide enough to re-lock after a bad boot bias */
+#define STILL_GYRO_DPS     8.0f  /* wide enough to re-lock after a bad boot bias */
 #define STILL_ACC_MIN_G    0.90f
 #define STILL_ACC_MAX_G    1.10f
-#define STILL_SAMPLES      40
-#define BIAS_TRACK_ALPHA   0.02f
+#define STILL_SAMPLES      10
+#define BIAS_TRACK_ALPHA   0.05f
 #define PLANE_LP_ALPHA     0.05f
 
 static void normalize3(float v[3])
@@ -148,7 +148,7 @@ void motion_rates(const motion_t *m, const qmi8658_sample_t *s,
     *yaw_rate = dot3(g, m->n);
 
     /* Deadband: reject residual bias / hand tremor so the cursor does not creep. */
-    const float dead = 1.6f;
+    const float dead = 3.0f;
     if (fabsf(*roll_rate) < dead) {
         *roll_rate = 0.0f;
     }

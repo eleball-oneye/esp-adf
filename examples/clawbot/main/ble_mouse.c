@@ -214,15 +214,6 @@ static int gap_event(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_ADV_COMPLETE:
         advertise();
         return 0;
-    case BLE_GAP_EVENT_REPEAT_PAIRING: {
-        /* New pairing with an existing bond: drop the old one and retry. */
-        struct ble_gap_conn_desc desc;
-        if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0) {
-            ble_store_util_delete_peer(&desc.peer_id_addr);
-            ESP_LOGW(TAG, "repeat pairing: old bond deleted");
-        }
-        return BLE_GAP_REPEAT_PAIRING_RETRY;
-    }
     default:
         return 0;
     }

@@ -24,11 +24,15 @@ static ble_mouse_callbacks_t s_cb;
 
 /* Report ID 1: buttons, dx, dy, wheel (relative). */
 static const uint8_t s_report_map[] = {
-    0x05, 0x01, 0x09, 0x02, 0xA1, 0x01,
-    0x09, 0x01, 0xA1, 0x00,
-    0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02,
+    0x05, 0x01, 0x09, 0x02, 0xA1, 0x01,       /* Usage Page (Generic Desktop), Mouse */
+    0x85, 0x01,                               /* Report ID 1 */
+    0x09, 0x01, 0xA1, 0x00,                   /* Pointer */
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x03,
+    0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02,
     0x95, 0x01, 0x75, 0x05, 0x81, 0x01,
-    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x03, 0x81, 0x06,
+    0x05, 0x01, 0x09, 0x30, 0x09, 0x31,
+    0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x02, 0x81, 0x06,
+    0x09, 0x38, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06,
     0xC0, 0xC0
 };
 
@@ -40,7 +44,7 @@ static const uint8_t s_model[] = "EB-CB01";
 static const uint8_t s_pnp[] = { 0x02, 0xEB, 0x00, 0x01, 0xCB, 0x00, 0x07 };
 static uint8_t s_battery = 100;
 
-static uint8_t s_report[4] = { 0, 0, 0, 0 };
+static uint8_t s_report[5] = { 1, 0, 0, 0, 0 };
 static uint8_t s_boot[3] = { 0, 0, 0 };
 
 static int hid_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg);
@@ -199,6 +203,12 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         ESP_LOGI(TAG, "subscribe handle=%u notify=%d", event->subscribe.attr_handle, event->subscribe.cur_notify);
         if (event->subscribe.attr_handle == s_report_handle) {
             s_report_sub = event->subscribe.cur_notify;
+            if (s_report_sub) {
+                /* Send one idle report so the host has a valid initial state. */
+                uint8_t zero[5] = {1, 0, 0, 0, 0};
+                struct os_mbuf *om = ble_hs_mbuf_from_flat(zero, sizeof(zero));
+                if (om) ble_gatts_notify_custom(s_conn, s_report_handle, om);
+            }
         } else if (event->subscribe.attr_handle == s_boot_handle) {
             s_boot_sub = event->subscribe.cur_notify;
         }
@@ -330,10 +340,11 @@ void ble_mouse_send(uint8_t buttons, int16_t dx, int16_t dy, int8_t wheel)
     if (dy > 127) dy = 127;
     if (dy < -127) dy = -127;
 
-    s_report[0] = buttons;
-    s_report[1] = (uint8_t)(int8_t)dx;
-    s_report[2] = (uint8_t)(int8_t)dy;
-    s_report[3] = (uint8_t)wheel;
+    s_report[0] = 1;
+    s_report[1] = buttons;
+    s_report[2] = (uint8_t)(int8_t)dx;
+    s_report[3] = (uint8_t)(int8_t)dy;
+    s_report[4] = (uint8_t)wheel;
 
     {
         struct os_mbuf *om = ble_hs_mbuf_from_flat(s_report, sizeof(s_report));

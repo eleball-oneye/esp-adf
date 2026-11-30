@@ -294,6 +294,8 @@ static void enter_sleep(const char *reason);
 static void on_ble_config(uint16_t gain_x10, uint8_t action)
 {
     if (action == 0xFF) {
+        if (gain_x10 < 10) gain_x10 = 10;
+        if (gain_x10 > 200) gain_x10 = 200;
         s_gain = gain_x10 / 10.0f;
         printf("EVT,gain,%.1f\n", (double)s_gain);
     } else {
@@ -521,7 +523,9 @@ static void clawbot_task(void *arg)
                     moved = (s_roll_rate != 0.0f || s_pitch_rate != 0.0f);
                 }
 
-                if (s_ble_enabled && s_hid_connected && s_hid_secure) {
+                ble_mouse_poll_link();
+
+        if (s_ble_enabled && s_hid_connected) {
                     if (moved || wheel || s_buttons) {
                         hid_send(s_buttons,
                                                 (uint16_t)s_abs_x, (uint16_t)s_abs_y, wheel);
@@ -672,7 +676,7 @@ static void handle_command(const char *cmd)
         ble_mouse_stop_advertising();
         printf("EVT,ble,0\n");
     } else if (!strcmp(cmd, "ble status")) {
-        printf("EVT,ble,%d,%d\n", s_ble_enabled ? 1 : 0, s_hid_connected ? 1 : 0);
+        printf("EVT,ble,%d,%d,%d\n", s_ble_enabled ? 1 : 0, s_hid_connected ? 1 : 0, ble_mouse_last_disconnect_reason());
     } else if (!strcmp(cmd, "csv on")) {
         s_csv_enabled = true;
         printf("EVT,csv,1\n");
@@ -720,7 +724,7 @@ static void handle_command(const char *cmd)
         s_hid_rel = strstr(cmd, "rel") != NULL;
         printf("EVT,hid,mode,%s\n", s_hid_rel ? "rel" : "abs");
     } else if (!strcmp(cmd, "hid test")) {
-        if (s_ble_enabled && s_hid_connected && s_hid_secure) {
+        if (s_ble_enabled && s_hid_connected) {
             s_abs_x += 1500.0f;
             if (s_abs_x > 32767) s_abs_x = 32767;
             ble_mouse_send(0, 20, 0, 0);

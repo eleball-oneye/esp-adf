@@ -12,6 +12,7 @@
 #include "services/gatt/ble_svc_gatt.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
+extern void ble_store_config_init(void);
 
 static const char *TAG = "ble_mouse";
 
@@ -67,8 +68,51 @@ static esp_hid_device_config_t s_hid_config = {
 static ble_mouse_callbacks_t s_cb;
 static esp_hidd_dev_t *s_hid_dev;
 static uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
+static int s_last_reason = -1;
 static uint8_t s_own_addr_type;
 static ble_uuid16_t s_hid_uuid = BLE_UUID16_INIT(0x1812);
+
+
+/* ---- vendor config service 0xFFF0 / 0xFFF1 (app -> firmware) ---- */
+static uint16_t s_gain_x10 = 100;
+static uint8_t s_action;
+
+static int cfg_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    (void)conn; (void)attr; (void)arg;
+    if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
+    uint8_t buf[8];
+    if (len > sizeof(buf)) len = sizeof(buf);
+    if (os_mbuf_copydata(ctxt->om, 0, len, buf) != 0) {
+        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    }
+    if (len >= 3 && buf[0] == 0x01) {
+        s_gain_x10 = (uint16_t)(buf[1] | (buf[2] << 8));
+    } else if (len >= 2 && buf[0] == 0x02) {
+        s_action = buf[1];
+    } else {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    ESP_LOGI(TAG, "cfg gain=%u action=%u", s_gain_x10, s_action);
+    if (s_cb.on_config) s_cb.on_config(s_gain_x10, s_action);
+    return 0;
+}
+
+static const struct ble_gatt_svc_def s_vendor_svcs[] = {
+    {
+        .type = BLE_GATT_SVC_TYPE_PRIMARY,
+        .uuid = BLE_UUID16_DECLARE(0xFFF0),
+        .characteristics = (struct ble_gatt_chr_def[]) {
+            { .uuid = BLE_UUID16_DECLARE(0xFFF1), .access_cb = cfg_access,
+              .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP },
+            { 0 }
+        }
+    },
+    { 0 }
+};
 
 static void advertise(void);
 static void hidd_event(void *handler_args, esp_event_base_t base, int32_t id, void *event_data);
@@ -110,11 +154,20 @@ static int gap_event(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_CONNECT:
         if (event->connect.status == 0) {
             s_conn = event->connect.conn_handle;
+            struct ble_gap_conn_desc d;
+            if (ble_gap_conn_find(s_conn, &d) == 0) {
+                ESP_LOGW(TAG, "peer %02x:%02x:%02x:%02x:%02x:%02x bonded=%d",
+                         d.peer_id_addr.val[5], d.peer_id_addr.val[4], d.peer_id_addr.val[3],
+                         d.peer_id_addr.val[2], d.peer_id_addr.val[1], d.peer_id_addr.val[0],
+                         d.sec_state.bonded);
+            }
         } else {
             advertise();
         }
         return 0;
     case BLE_GAP_EVENT_DISCONNECT:
+        s_last_reason = event->disconnect.reason;
+        ESP_LOGW(TAG, "disconnect reason=%d", event->disconnect.reason);
         s_conn = BLE_HS_CONN_HANDLE_NONE;
         advertise();
         return 0;
@@ -154,8 +207,6 @@ static void on_sync(void)
         ESP_LOGE(TAG, "infer addr rc=%d", rc);
         return;
     }
-    esp_err_t err = esp_hidd_dev_init(&s_hid_config, ESP_HID_TRANSPORT_BLE, hidd_event, &s_hid_dev);
-    ESP_LOGI(TAG, "esp_hidd init=%d", err);
     advertise();
 }
 
@@ -180,12 +231,33 @@ void ble_mouse_init(ble_mouse_callbacks_t cb)
     ble_hs_cfg.sm_mitm = 0;
     ble_hs_cfg.sm_sc = 0;
 
+    ble_store_config_init();
+
     ble_svc_gap_init();
     ble_svc_gatt_init();
     ble_svc_gap_device_name_set("clawbot-mouse");
     ble_svc_gap_device_appearance_set(0x03C2);
 
+    if (ble_gatts_count_cfg(s_vendor_svcs) == 0) {
+        int vrc = ble_gatts_add_svcs(s_vendor_svcs);
+        ESP_LOGI(TAG, "vendor svc rc=%d", vrc);
+    }
+    esp_err_t herr = esp_hidd_dev_init(&s_hid_config, ESP_HID_TRANSPORT_BLE, hidd_event, &s_hid_dev);
+    ESP_LOGI(TAG, "esp_hidd init=%d", herr);
+
     nimble_port_freertos_init(host_task);
+}
+
+void ble_mouse_poll_link(void)
+{
+    if (s_conn == BLE_HS_CONN_HANDLE_NONE) return;
+    struct ble_gap_conn_desc d;
+    if (ble_gap_conn_find(s_conn, &d) != 0) {
+        ESP_LOGW(TAG, "link lost, re-advertising");
+        s_conn = BLE_HS_CONN_HANDLE_NONE;
+        if (s_cb.on_connect) s_cb.on_connect(false);
+        advertise();
+    }
 }
 
 bool ble_mouse_connected(void)
@@ -199,6 +271,8 @@ void ble_mouse_send(uint8_t buttons, int16_t dx, int16_t dy, int8_t wheel)
     uint8_t buf[4] = { buttons, (uint8_t)(int8_t)dx, (uint8_t)(int8_t)dy, (uint8_t)wheel };
     esp_hidd_dev_input_set(s_hid_dev, 0, 0, buf, sizeof(buf));
 }
+
+int ble_mouse_last_disconnect_reason(void) { return s_last_reason; }
 
 void ble_mouse_set_battery(uint8_t level) { (void)level; }
 void ble_mouse_stop_advertising(void) { ble_gap_adv_stop(); }

@@ -803,21 +803,19 @@ static void battery_monitor_task(void *arg)
 
 void app_main(void)
 {
-    /* Battery power latch: Key2 -> SS8050 -> SYS_EN.
-       Drive both candidate hold pins high as early as possible. */
+    /* Power latch per Waveshare IO map: SYS_EN = GPIO41 holds battery power.
+       SYS_OUT = GPIO40 is the PWR/Key2 button sense (input, pulled up). */
     gpio_config_t pwr_latch = {
-        .pin_bit_mask = (1ULL << 40) | (1ULL << 42),
+        .pin_bit_mask = (1ULL << 41),
         .mode = GPIO_MODE_OUTPUT,
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
     gpio_config(&pwr_latch);
-    gpio_set_level(40, 1);
-    gpio_set_level(42, 1);
-    gpio_hold_en(40);
-    gpio_hold_en(42);
-    printf("EVT,pwr,latch40+42\n");
+    gpio_set_level(41, 1);
+    gpio_hold_en(41);
+    printf("EVT,pwr,latch41\n");
 
     /* Battery power latch (schematic: Key2 -> SS8050 -> SYS_EN).
        Drive the hold GPIO high immediately so the board stays powered
@@ -830,8 +828,6 @@ void app_main(void)
         .intr_type = GPIO_INTR_DISABLE,
     };
     gpio_config(&pwr);
-    gpio_set_level(40, 1);
-    printf("EVT,pwr,latch\n");
 
     esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {

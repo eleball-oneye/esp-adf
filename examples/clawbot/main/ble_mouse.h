@@ -20,6 +20,7 @@ void ble_mouse_set_battery(uint8_t level);
 int ble_mouse_last_disconnect_reason(void);
 void ble_mouse_poll_link(void);
 void ble_mouse_forget_bonds(void);
+void ble_mouse_drop_link(void);
 uint16_t ble_mouse_get_gain_x10(void);
 uint8_t ble_mouse_get_action(void);
 void ble_mouse_stop_advertising(void);

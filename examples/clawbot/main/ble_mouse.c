@@ -185,7 +185,9 @@ static void advertise(void)
     params.itvl_min = 0x20;
     params.itvl_max = 0x30;
     rc = ble_gap_adv_start(s_own_addr_type, NULL, BLE_HS_FOREVER, &params, gap_event, NULL);
-    ESP_LOGI(TAG, "adv start rc=%d", rc);
+    if (rc != 0 && rc != BLE_HS_EALREADY) {
+        ESP_LOGW(TAG, "adv start rc=%d", rc);
+    }
 }
 
 static int gap_event(struct ble_gap_event *event, void *arg)
@@ -213,6 +215,18 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         return 0;
     case BLE_GAP_EVENT_ADV_COMPLETE:
         advertise();
+        return 0;
+    case BLE_GAP_EVENT_ENC_CHANGE:
+        if (event->enc_change.status != 0) {
+            /* Stale bond (host deleted its keys): drop it so the next
+               connection can pair from scratch. */
+            struct ble_gap_conn_desc d;
+            if (ble_gap_conn_find(event->enc_change.conn_handle, &d) == 0) {
+                ble_store_util_delete_peer(&d.peer_id_addr);
+                ESP_LOGW(TAG, "enc failed %d, bond deleted", event->enc_change.status);
+            }
+            ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_AUTH_FAIL);
+        }
         return 0;
     default:
         return 0;
@@ -324,6 +338,20 @@ void ble_mouse_send(uint8_t buttons, int16_t dx, int16_t dy, int8_t wheel)
 }
 
 int ble_mouse_last_disconnect_reason(void) { return s_last_reason; }
+
+void ble_mouse_drop_link(void)
+{
+    int rc = BLE_HS_ENOTCONN;
+    if (s_conn != BLE_HS_CONN_HANDLE_NONE) {
+        rc = ble_gap_terminate(s_conn, BLE_ERR_REM_USER_CONN_TERM);
+    }
+    ESP_LOGW(TAG, "drop: conn=%u terminate_rc=%d", s_conn, rc);
+    s_conn = BLE_HS_CONN_HANDLE_NONE;
+    ble_gap_adv_stop();
+    ble_store_clear();          /* forget bonds so the host can pair fresh */
+    advertise();
+    ESP_LOGW(TAG, "link dropped, bonds cleared, advertising");
+}
 
 void ble_mouse_forget_bonds(void)
 {

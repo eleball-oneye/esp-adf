@@ -78,6 +78,10 @@ void motion_init(motion_t *m, const qmi8658_sample_t *first, int sample_count)
     m->bias[0] = gx * inv;
     m->bias[1] = gy * inv;
     m->bias[2] = gz * inv;
+    /* Reject a boot calibration taken while the device was moving. */
+    if (sqrtf(m->bias[0]*m->bias[0] + m->bias[1]*m->bias[1] + m->bias[2]*m->bias[2]) > 15.0f) {
+        m->bias[0] = m->bias[1] = m->bias[2] = 0.0f;
+    }
     m->acc_lp[0] = ax * inv;
     m->acc_lp[1] = ay * inv;
     m->acc_lp[2] = az * inv;
@@ -122,17 +126,40 @@ void motion_update(motion_t *m, const qmi8658_sample_t *s, float dt)
     float gz = s->gz - m->bias[2];
     float gyro_mag = sqrtf(gx * gx + gy * gy + gz * gz);
 
-    if (acc_norm > STILL_ACC_MIN_G && acc_norm < STILL_ACC_MAX_G && gyro_mag < STILL_GYRO_DPS) {
-        if (m->still_count < STILL_SAMPLES) {
-            m->still_count++;
-        } else {
-            m->bias[0] += BIAS_TRACK_ALPHA * (s->gx - m->bias[0]);
-            m->bias[1] += BIAS_TRACK_ALPHA * (s->gy - m->bias[1]);
-            m->bias[2] += BIAS_TRACK_ALPHA * (s->gz - m->bias[2]);
+    /* Static detection by low gyro variance: works even when the bias has
+       already drifted beyond a fixed rate threshold. */
+    static float hist[3][16];
+    static int hist_idx, hist_len;
+    hist[0][hist_idx] = s->gx;
+    hist[1][hist_idx] = s->gy;
+    hist[2][hist_idx] = s->gz;
+    hist_idx = (hist_idx + 1) & 15;
+    if (hist_len < 16) hist_len++;
+
+    if (hist_len >= 8 && acc_norm > STILL_ACC_MIN_G && acc_norm < STILL_ACC_MAX_G) {
+        float mean[3] = {0, 0, 0};
+        for (int k = 0; k < hist_len; k++) {
+            mean[0] += hist[0][k];
+            mean[1] += hist[1][k];
+            mean[2] += hist[2][k];
         }
-    } else {
-        m->still_count = 0;
+        mean[0] /= hist_len; mean[1] /= hist_len; mean[2] /= hist_len;
+        float var = 0;
+        for (int k = 0; k < hist_len; k++) {
+            float d0 = hist[0][k] - mean[0];
+            float d1 = hist[1][k] - mean[1];
+            float d2 = hist[2][k] - mean[2];
+            var += d0 * d0 + d1 * d1 + d2 * d2;
+        }
+        var /= hist_len;
+
+        if (var < 9.0f) {           /* static: gyro noise only */
+            m->bias[0] += BIAS_TRACK_ALPHA * (mean[0] - m->bias[0]);
+            m->bias[1] += BIAS_TRACK_ALPHA * (mean[1] - m->bias[1]);
+            m->bias[2] += BIAS_TRACK_ALPHA * (mean[2] - m->bias[2]);
+        }
     }
+    (void)gyro_mag;
 }
 
 void motion_rates(const motion_t *m, const qmi8658_sample_t *s,

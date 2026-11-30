@@ -540,33 +540,50 @@ static void clawbot_task(void *arg)
             enter_sleep("timeout");
         }
 
-        /* BOOT button = momentary left button; double-click toggles the LCD.
-           Single click and long press behave like the index hall (press/hold). */
+        /* BOOT button = momentary left button.
+           Click counting: 1 = plain click, 2 = LCD on/off, 3 = drop BLE link.
+           The action fires after a 400 ms quiet window so the count is final. */
+        static int boot_clicks = 0;
         bool boot_now = (gpio_get_level(GPIO_NUM_0) == 0);
         if (boot_now && !boot_prev) {
             boot_since = now;
             s_buttons |= 0x01;
-            if (boot_last_release && (now - boot_last_release) < 350000) {
-                boot_double = true;
-            }
         } else if (!boot_now && boot_prev) {
             s_buttons &= ~0x01;
             int64_t held_ms = (now - boot_since) / 1000;
-            if (boot_double && held_ms < 600) {
+            if (held_ms < 600) {
+                boot_clicks++;
+                boot_last_release = now;
+            } else {
+                boot_clicks = 0;
+            }
+        }
+        if (boot_clicks > 0 && !boot_now && (now - boot_last_release) > 400000) {
+            if (boot_clicks == 2) {
                 lcd_set_power(!lcd_is_on());
                 printf("EVT,lcd,%d\n", lcd_is_on() ? 1 : 0);
-                boot_double = false;
-                boot_last_release = 0;
-            } else {
-                boot_last_release = now;
-                boot_double = false;
+            } else if (boot_clicks >= 3) {
+                ble_mouse_drop_link();
+                printf("EVT,key,drop\n");
             }
-        } else if (boot_double && boot_last_release && (now - boot_last_release) > 400000) {
-            /* second click never came */
-            boot_double = false;
-            boot_last_release = 0;
+            boot_clicks = 0;
         }
         boot_prev = boot_now;
+
+        /* Combo: middle + ring held 2 s -> drop BLE link (recover zombie). */
+        static int64_t combo_since = 0;
+        static bool combo_fired = false;
+        if (s_hall_level[1] && s_hall_level[2]) {
+            if (combo_since == 0) combo_since = now;
+            else if (!combo_fired && (now - combo_since) > 2000000) {
+                combo_fired = true;
+                ble_mouse_drop_link();
+                printf("EVT,key,drop\n");
+            }
+        } else {
+            combo_since = 0;
+            combo_fired = false;
+        }
 
         /* Hall at 20 Hz */
         if ((now - last_hall) >= HALL_PERIOD_MS * 1000) {
@@ -675,6 +692,9 @@ static void handle_command(const char *cmd)
         s_ble_enabled = false;
         ble_mouse_stop_advertising();
         printf("EVT,ble,0\n");
+    } else if (!strcmp(cmd, "ble drop")) {
+        ble_mouse_drop_link();
+        printf("EVT,link,dropped\n");
     } else if (!strcmp(cmd, "ble forget")) {
         ble_mouse_forget_bonds();
         printf("EVT,bonds,cleared\n");

@@ -25,7 +25,7 @@ static ble_mouse_callbacks_t s_cb;
 /* Report ID 1: buttons, dx, dy, wheel (relative). */
 static const uint8_t s_report_map[] = {
     0x05, 0x01, 0x09, 0x02, 0xA1, 0x01,
-    0x85, 0x01, 0x09, 0x01, 0xA1, 0x00,
+    0x09, 0x01, 0xA1, 0x00,
     0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02,
     0x95, 0x01, 0x75, 0x05, 0x81, 0x01,
     0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x03, 0x81, 0x06,
@@ -40,7 +40,7 @@ static const uint8_t s_model[] = "EB-CB01";
 static const uint8_t s_pnp[] = { 0x02, 0xEB, 0x00, 0x01, 0xCB, 0x00, 0x07 };
 static uint8_t s_battery = 100;
 
-static uint8_t s_report[5] = { 1, 0, 0, 0, 0 };
+static uint8_t s_report[4] = { 0, 0, 0, 0 };
 static uint8_t s_boot[3] = { 0, 0, 0 };
 
 static int hid_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg);
@@ -51,6 +51,7 @@ static const uint8_t s_boot_ref[2] = { 0, 1 };
 
 static int dsc_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
+    ESP_LOGI(TAG, "dsc acc op=%d", ctxt->op);
     const uint8_t *v = (const uint8_t *)arg;
     return os_mbuf_append(ctxt->om, v, 2) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
@@ -107,6 +108,7 @@ static const struct ble_gatt_svc_def s_svcs[] = {
 
 static int hid_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
+    ESP_LOGI(TAG, "hid acc %04x op=%d", (unsigned)(uintptr_t)arg, ctxt->op);
     switch ((uintptr_t)arg) {
     case 0x2A4A:
         return os_mbuf_append(ctxt->om, s_hid_info, sizeof(s_hid_info)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
@@ -133,6 +135,7 @@ static int hid_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt 
 
 static int dis_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
+    ESP_LOGI(TAG, "dis acc %04x op=%d", (unsigned)(uintptr_t)arg, ctxt->op);
     switch ((uintptr_t)arg) {
     case 0x2A29: return os_mbuf_append(ctxt->om, s_manufacturer, sizeof(s_manufacturer) - 1) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
     case 0x2A24: return os_mbuf_append(ctxt->om, s_model, sizeof(s_model) - 1) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
@@ -327,11 +330,10 @@ void ble_mouse_send(uint8_t buttons, int16_t dx, int16_t dy, int8_t wheel)
     if (dy > 127) dy = 127;
     if (dy < -127) dy = -127;
 
-    s_report[0] = 1;
-    s_report[1] = buttons;
-    s_report[2] = (uint8_t)(int8_t)dx;
-    s_report[3] = (uint8_t)(int8_t)dy;
-    s_report[4] = (uint8_t)wheel;
+    s_report[0] = buttons;
+    s_report[1] = (uint8_t)(int8_t)dx;
+    s_report[2] = (uint8_t)(int8_t)dy;
+    s_report[3] = (uint8_t)wheel;
 
     {
         struct os_mbuf *om = ble_hs_mbuf_from_flat(s_report, sizeof(s_report));

@@ -675,6 +675,9 @@ static void handle_command(const char *cmd)
         s_ble_enabled = false;
         ble_mouse_stop_advertising();
         printf("EVT,ble,0\n");
+    } else if (!strcmp(cmd, "ble forget")) {
+        ble_mouse_forget_bonds();
+        printf("EVT,bonds,cleared\n");
     } else if (!strcmp(cmd, "ble status")) {
         printf("EVT,ble,%d,%d,%d\n", s_ble_enabled ? 1 : 0, s_hid_connected ? 1 : 0, ble_mouse_last_disconnect_reason());
     } else if (!strcmp(cmd, "csv on")) {

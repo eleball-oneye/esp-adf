@@ -10,9 +10,12 @@
 #include "host/util/util.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
+#include "services/bas/ble_svc_bas.h"
+#include "host/ble_store.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 extern void ble_store_config_init(void);
+extern int ble_store_clear(void);
 
 static const char *TAG = "ble_mouse";
 
@@ -101,6 +104,8 @@ static int cfg_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt 
     return 0;
 }
 
+
+
 static const struct ble_gatt_svc_def s_vendor_svcs[] = {
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
@@ -144,6 +149,8 @@ static void advertise(void)
     memset(&params, 0, sizeof(params));
     params.conn_mode = BLE_GAP_CONN_MODE_UND;
     params.disc_mode = BLE_GAP_DISC_MODE_GEN;
+    params.itvl_min = 0x20;
+    params.itvl_max = 0x30;
     rc = ble_gap_adv_start(s_own_addr_type, NULL, BLE_HS_FOREVER, &params, gap_event, NULL);
     ESP_LOGI(TAG, "adv start rc=%d", rc);
 }
@@ -174,6 +181,15 @@ static int gap_event(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_ADV_COMPLETE:
         advertise();
         return 0;
+    case BLE_GAP_EVENT_REPEAT_PAIRING: {
+        /* New pairing with an existing bond: drop the old one and retry. */
+        struct ble_gap_conn_desc desc;
+        if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0) {
+            ble_store_util_delete_peer(&desc.peer_id_addr);
+            ESP_LOGW(TAG, "repeat pairing: old bond deleted");
+        }
+        return BLE_GAP_REPEAT_PAIRING_RETRY;
+    }
     default:
         return 0;
     }
@@ -184,6 +200,7 @@ static void hidd_event(void *handler_args, esp_event_base_t base, int32_t id, vo
     (void)handler_args; (void)base; (void)event_data;
     switch ((esp_hidd_event_t)id) {
     case ESP_HIDD_CONNECT_EVENT:
+        esp_hidd_dev_battery_set(s_hid_dev, 100);
         if (s_cb.on_connect) s_cb.on_connect(true);
         break;
     case ESP_HIDD_DISCONNECT_EVENT:
@@ -228,13 +245,17 @@ void ble_mouse_init(ble_mouse_callbacks_t cb)
     ble_hs_cfg.sync_cb = on_sync;
     ble_hs_cfg.sm_io_cap = BLE_SM_IO_CAP_NO_IO;
     ble_hs_cfg.sm_bonding = 1;
+    ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
     ble_hs_cfg.sm_mitm = 0;
-    ble_hs_cfg.sm_sc = 0;
+    ble_hs_cfg.sm_sc = 1;
 
     ble_store_config_init();
 
     ble_svc_gap_init();
     ble_svc_gatt_init();
+    ble_svc_bas_init();
+    ble_svc_bas_battery_level_set(100);
     ble_svc_gap_device_name_set("clawbot-mouse");
     ble_svc_gap_device_appearance_set(0x03C2);
 
@@ -244,6 +265,11 @@ void ble_mouse_init(ble_mouse_callbacks_t cb)
     }
     esp_err_t herr = esp_hidd_dev_init(&s_hid_config, ESP_HID_TRANSPORT_BLE, hidd_event, &s_hid_dev);
     ESP_LOGI(TAG, "esp_hidd init=%d", herr);
+    ble_uuid16_t u1 = BLE_UUID16_INIT(0x1812), u2 = BLE_UUID16_INIT(0xFFF0);
+    uint16_t v1 = 0, v2 = 0;
+    int q1 = ble_gatts_find_svc(&u1.u, &v1);
+    int q2 = ble_gatts_find_svc(&u2.u, &v2);
+    ESP_LOGI(TAG, "svc 1812=%u(rc=%d) FFF0=%u(rc=%d)", v1, q1, v2, q2);
 
     nimble_port_freertos_init(host_task);
 }
@@ -274,6 +300,17 @@ void ble_mouse_send(uint8_t buttons, int16_t dx, int16_t dy, int8_t wheel)
 
 int ble_mouse_last_disconnect_reason(void) { return s_last_reason; }
 
-void ble_mouse_set_battery(uint8_t level) { (void)level; }
+void ble_mouse_forget_bonds(void)
+{
+    ble_store_clear();
+    ESP_LOGW(TAG, "bonds cleared");
+}
+
+void ble_mouse_set_battery(uint8_t level)
+{
+    /* No battery / USB powered reads 0: report full instead of 0. */
+    if (level == 0) level = 100;
+    if (s_hid_dev) esp_hidd_dev_battery_set(s_hid_dev, level);
+}
 void ble_mouse_stop_advertising(void) { ble_gap_adv_stop(); }
 void ble_mouse_start_advertising(void) { advertise(); }

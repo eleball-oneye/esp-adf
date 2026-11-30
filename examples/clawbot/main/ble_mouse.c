@@ -320,11 +320,11 @@ void ble_mouse_send(uint8_t buttons, int16_t dx, int16_t dy, int8_t wheel)
     s_report[3] = (uint8_t)(int8_t)dy;
     s_report[4] = (uint8_t)wheel;
 
-    if (s_report_sub) {
+    {
         struct os_mbuf *om = ble_hs_mbuf_from_flat(s_report, sizeof(s_report));
         if (om) ble_gatts_notify_custom(s_conn, s_report_handle, om);
     }
-    if (s_boot_sub) {
+    {
         s_boot[0] = buttons;
         s_boot[1] = (uint8_t)(int8_t)dx;
         s_boot[2] = (uint8_t)(int8_t)dy;

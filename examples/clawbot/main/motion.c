@@ -148,7 +148,7 @@ void motion_rates(const motion_t *m, const qmi8658_sample_t *s,
     *yaw_rate = dot3(g, m->n);
 
     /* Deadband: reject residual bias / hand tremor so the cursor does not creep. */
-    const float dead = 0.8f;
+    const float dead = 1.6f;
     if (fabsf(*roll_rate) < dead) {
         *roll_rate = 0.0f;
     }

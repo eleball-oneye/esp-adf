@@ -71,13 +71,6 @@ static const struct ble_gatt_svc_def s_svcs[] = {
                     .access_cb = dsc_access, .arg = (void *)s_report_ref },
                   { 0 }
               } },
-            { .uuid = BLE_UUID16_DECLARE(0x2A33), .access_cb = hid_access, .arg = (void *)0x2A33,
-              .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
-              .descriptors = (struct ble_gatt_dsc_def[]) {
-                  { .uuid = BLE_UUID16_DECLARE(0x2908), .att_flags = BLE_ATT_F_READ,
-                    .access_cb = dsc_access, .arg = (void *)s_boot_ref },
-                  { 0 }
-              } },
             { 0 }
         }
     },
@@ -343,13 +336,6 @@ void ble_mouse_send(uint8_t buttons, int16_t dx, int16_t dy, int8_t wheel)
     {
         struct os_mbuf *om = ble_hs_mbuf_from_flat(s_report, sizeof(s_report));
         if (om) ble_gatts_notify_custom(s_conn, s_report_handle, om);
-    }
-    {
-        s_boot[0] = buttons;
-        s_boot[1] = (uint8_t)(int8_t)dx;
-        s_boot[2] = (uint8_t)(int8_t)dy;
-        struct os_mbuf *om = ble_hs_mbuf_from_flat(s_boot, sizeof(s_boot));
-        if (om) ble_gatts_notify_custom(s_conn, s_boot_handle, om);
     }
 }
 

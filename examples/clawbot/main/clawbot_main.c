@@ -855,6 +855,10 @@ void app_main(void)
     }
 
     ble_hid_init();
+    {
+        uint16_t gx = ble_mouse_get_gain_x10();
+        if (gx >= 5 && gx <= 100) s_gain = gx / 10.0f;
+    }
     csv_header();
 
     xTaskCreate(clawbot_task, "clawbot", 4096, NULL, 5, NULL);

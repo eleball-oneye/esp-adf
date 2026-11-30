@@ -12,6 +12,8 @@
 #include "services/gatt/ble_svc_gatt.h"
 #include "services/bas/ble_svc_bas.h"
 #include "host/ble_store.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 extern void ble_store_config_init(void);
@@ -80,9 +82,39 @@ static ble_uuid16_t s_hid_uuid = BLE_UUID16_INIT(0x1812);
 static uint16_t s_gain_x10 = 10;
 static uint8_t s_action;
 
+static void cfg_load(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("clawbot", NVS_READONLY, &h) == ESP_OK) {
+        uint16_t g = 0;
+        uint8_t a = 0;
+        if (nvs_get_u16(h, "gain", &g) == ESP_OK && g >= 5 && g <= 100) s_gain_x10 = g;
+        if (nvs_get_u8(h, "action", &a) == ESP_OK) s_action = a;
+        nvs_close(h);
+    }
+}
+
+static void cfg_save(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("clawbot", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u16(h, "gain", s_gain_x10);
+        nvs_set_u8(h, "action", s_action);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+uint16_t ble_mouse_get_gain_x10(void) { return s_gain_x10; }
+uint8_t ble_mouse_get_action(void) { return s_action; }
+
 static int cfg_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
     (void)conn; (void)attr; (void)arg;
+    if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+        uint8_t out[3] = { (uint8_t)(s_gain_x10 & 0xff), (uint8_t)(s_gain_x10 >> 8), s_action };
+        return os_mbuf_append(ctxt->om, out, sizeof(out)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
         return BLE_ATT_ERR_UNLIKELY;
     }
@@ -99,7 +131,8 @@ static int cfg_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt 
     } else {
         return BLE_ATT_ERR_UNLIKELY;
     }
-    ESP_LOGI(TAG, "cfg gain=%u action=%u", s_gain_x10, s_action);
+    cfg_save();
+    ESP_LOGI(TAG, "cfg gain=%u action=%u (saved)", s_gain_x10, s_action);
     if (s_cb.on_config) s_cb.on_config(s_gain_x10, s_action);
     return 0;
 }
@@ -112,7 +145,7 @@ static const struct ble_gatt_svc_def s_vendor_svcs[] = {
         .uuid = BLE_UUID16_DECLARE(0xFFF0),
         .characteristics = (struct ble_gatt_chr_def[]) {
             { .uuid = BLE_UUID16_DECLARE(0xFFF1), .access_cb = cfg_access,
-              .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP },
+              .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP },
             { 0 }
         }
     },
@@ -251,6 +284,7 @@ void ble_mouse_init(ble_mouse_callbacks_t cb)
     ble_hs_cfg.sm_sc = 1;
 
     ble_store_config_init();
+    cfg_load();
 
     ble_svc_gap_init();
     ble_svc_gatt_init();

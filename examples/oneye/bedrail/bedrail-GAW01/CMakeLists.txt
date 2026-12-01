@@ -88,6 +88,12 @@ if(NOT TARGET __idf_oneye-dev-sdk)
 endif()
 target_compile_definitions(__idf_oneye-dev-sdk PRIVATE
     ONEYE_MQTT_RX_BUF_BYTES=${CONFIG_ONEYE_FW_MQTT_RX_BUF_BYTES}
-    ONEYE_MQTT_TXQ_BYTES=${CONFIG_ONEYE_FW_MQTT_TXQ_BYTES})
+    ONEYE_MQTT_TXQ_BYTES=${CONFIG_ONEYE_FW_MQTT_TXQ_BYTES}
+    # 2026-12-01〔上行可靠性〕阈值可配（唯一事实源 = main/Kconfig.projbuild）：
+    #   连续多少次"发送超时且 0 字节写出"才判链路失效 / QoS1 重发首窗。
+    ONEYE_MQTT_SEND_FAIL_LIMIT=${CONFIG_ONEYE_FW_MQTT_SEND_FAIL_LIMIT}
+    ONEYE_MQTT_RETRY_BASE_MS=${CONFIG_ONEYE_FW_MQTT_RETRY_BASE_MS})
 message(STATUS "bedrail_gateway: MQTT RX=${CONFIG_ONEYE_FW_MQTT_RX_BUF_BYTES} B / "
                "TXQ=${CONFIG_ONEYE_FW_MQTT_TXQ_BYTES} B（注入 oneye-dev-sdk；⛔ 未改 SDK 源码）")
+message(STATUS "bedrail_gateway: MQTT send_fail_limit=${CONFIG_ONEYE_FW_MQTT_SEND_FAIL_LIMIT} / "
+               "retry_base=${CONFIG_ONEYE_FW_MQTT_RETRY_BASE_MS} ms（PUBACK 有界窗口）")

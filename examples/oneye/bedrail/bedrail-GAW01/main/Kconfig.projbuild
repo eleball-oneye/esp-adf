@@ -217,7 +217,7 @@ menu "oneye 甲型网关（上云 / BLE 配网）"
 
         config ONEYE_FW_CLOUD_HOST
             string "云端主机（host 或 IP）"
-            default "mqtt.oneye.me"
+            default "iot.oneye.me"
 
         config ONEYE_FW_CLOUD_PORT
             int "端口（0 = 按承载取契约缺省）"
@@ -343,10 +343,33 @@ menu "oneye 甲型网关（上云 / BLE 配网）"
     config ONEYE_FW_MQTT_TXQ_BYTES
         int "MQTT 发送队列容量（字节；注入 SDK 的 ONEYE_MQTT_TXQ_BYTES）"
         range 512 65536
-        default 2048
+        default 8192
         help
             SDK 缺省 **16384 B**；本工程 2026-10-20 取 **4096**，
             🔴 2026-10-23 降到 **2048**（旧值 4096 逐字留痕，⛔ 不抹）。队列满 ⇒ publish 返回 -7（可见）。
+            🔴 2026-12-01 抬到 **8192**（旧值 2048 逐字留痕，⛔ 不抹）：
+              实测 `txq=1066/2048 slots=16/16` —— 2048 B 只装得下 2–3 条 sub.telemetry.batch
+              （单条约 300–900 B），链路一抖就满，随后每次 publish 都 -7。
+              S3 内部 RAM 余量足够，8192 B ≈ 10 帧 ≈ 20 s 的批量快照。
+            队列满时 SDK 按「丢最旧」驱逐未写出的上行帧并计入 dropped_batch（2026-12-01）。
+
+    config ONEYE_FW_MQTT_SEND_FAIL_LIMIT
+        int "连续发送超时多少次才判 MQTT 链路失效（注入 ONEYE_MQTT_SEND_FAIL_LIMIT）"
+        range 1 10
+        default 3
+        help
+            🔴 2026-12-01：旧行为 = **一次** 5 s 发送超时就 `mqtt link down(-4)`（现场每 20–40 s 一次）。
+            新行为 = 只有连续 N 次「发送超时且 0 字节写出」才判链路失效；
+            单次停顿只记 send_timeouts 并退避重试，链路保持。缺省 3。
+
+    config ONEYE_FW_MQTT_RETRY_BASE_MS
+        int "QoS1 未收到 PUBACK 的首个重发窗口（ms；注入 ONEYE_MQTT_RETRY_BASE_MS）"
+        range 100 2000
+        default 300
+        help
+            🔴 2026-12-01：PUBACK 驱动的有界重试，退避为 base × 2^n（缺省 300/600/1200 ms，
+            最多 max_retries=3 次），窗口用尽只丢该帧、**不判链路失效**。
+            上行是覆盖式快照且云端按 (node,seq) 幂等，重发同 seq 安全。
 
     config ONEYE_FW_DIAG_PROV_TRACE
         bool "诊断构建：配网链路逐步留痕（默认 n）"

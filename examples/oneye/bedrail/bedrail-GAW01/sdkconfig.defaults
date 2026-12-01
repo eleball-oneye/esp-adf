@@ -44,6 +44,16 @@ CONFIG_MQTT_PROTOCOL_311=y
 CONFIG_MQTT_BUFFER_SIZE=2048
 CONFIG_MQTT_TASK_STACK_SIZE=4096
 
+# ---- 🔴 2026-12-01 MQTT 上行可靠性（网关批量快照丢包/闪断）----
+# 旧值逐字留痕（⛔ 不抹）：`CONFIG_ONEYE_FW_MQTT_TXQ_BYTES=2048`
+#   2048 B 只装得下 2–3 条 sub.telemetry.batch（单条约 300–900 B），实测 `txq=1066/2048 slots=16/16`
+#   后每次 publish 都 -7。抬到 8192 B ≈ 10 帧 ≈ 20 s 的快照窗口；队列满时按「丢最旧」驱逐并计数。
+CONFIG_ONEYE_FW_MQTT_TXQ_BYTES=8192
+# 连续多少次「发送超时且 0 字节写出」才判链路失效（旧行为 = 一次 5 s 超时就 link down）。
+CONFIG_ONEYE_FW_MQTT_SEND_FAIL_LIMIT=3
+# QoS1 未收到 PUBACK 的首个重发窗口（退避 300/600/1200 ms；窗口用尽只丢帧、不判链路失效）。
+CONFIG_ONEYE_FW_MQTT_RETRY_BASE_MS=300
+
 # ---- 🔴 2026-10-23 内存批：oneye-dev-sdk 自身的缓冲（真机 OOM 的另一半来源）---------
 # 读数（改前，build-gw/sdkconfig）：TX_QUEUE=16384 / LOG_BUFFER=32768 / EVENT_OFFLINE=65536 /
 #   ENABLE_MPP=y。本工程能力集 = CAP_NONE（无音视频/无显示）⇒ MPP 整库用不到；

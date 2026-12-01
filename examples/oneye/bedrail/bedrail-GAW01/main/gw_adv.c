@@ -66,6 +66,11 @@ static uint32_t s_win_batch_dev; /* 窗口内批量消息包含的设备数 */
 static int64_t  s_gap_last_ms;   /* 最近两次到达间隔 */
 static int64_t  s_gap_max_ms;    /* 窗口内最大到达间隔 */
 static int64_t  s_last_rx_ms;
+/* 2026-12-01〔⛔ 不静默丢〕批量出口的丢帧计数（累计量，不随 10 s 窗口清零）：
+ *   s_batch_emit_fail = 入队失败（事件队列满 / 链路不在线）而没上云的帧数；
+ *   s_batch_overflow  = 单条消息 900 B 装不下、被截掉台数的次数（正常恒 0）。 */
+static uint32_t s_batch_emit_fail;
+static uint32_t s_batch_overflow;
 static const char *TAG = "gw_adv";
 
 static int64_t now_ms(void)
@@ -173,15 +178,15 @@ static void on_adv_v5(const char *addr, const oneye_link_adv_v5_t *v5,
 
 static void flush_batch(void)
 {
-    static char body[900];
+    /* 两段拼装：先算出本轮真实台数，再拼整条消息。
+     * ⚠️ 旧值逐字留痕：头发一直是 `"n":0`（恒 0，契约瑕疵；2026-12-01 修为真实条数）。 */
+    static char s_devs_json[900];
+    static char s_body[1200];
     char dev[220];
     char hex[GW_TELE_TLV_MAX * 2 + 1];
     const int64_t t = now_ms();
     int n = 0;
-    size_t off = 0;
-
-    off += (size_t)snprintf(body + off, sizeof(body) - off,
-                            "{\"ts\":%lld,\"n\":0,\"devs\":[", (long long)t);
+    size_t doff = 0;
 
     for (size_t i = 0; i < (size_t)CONFIG_ONEYE_GAW01_TELE_MAX_DEV; i++) {
         gw_tele_dev_t *d = &s_devs[i];
@@ -204,10 +209,11 @@ static void flush_batch(void)
                        (n == 0) ? "" : ",", d->node, (unsigned)d->last_seq, (int)d->last_rssi,
                        stale ? "false" : "true", hb ? "true" : "false", hex);
 
-        if (off + strlen(dev) + 4u >= sizeof(body)) {
+        if (doff + strlen(dev) + 4u >= sizeof(s_devs_json)) {
+            s_batch_overflow++;
             break;
         }
-        off += (size_t)snprintf(body + off, sizeof(body) - off, "%s", dev);
+        doff += (size_t)snprintf(s_devs_json + doff, sizeof(s_devs_json) - doff, "%s", dev);
         n++;
 
         d->pending = false;
@@ -221,10 +227,13 @@ static void flush_batch(void)
     if (n == 0) {
         return;
     }
-    (void)snprintf(body + off, sizeof(body) - off, "]}");
+    (void)snprintf(s_body, sizeof(s_body), "{\"ts\":%lld,\"n\":%d,\"devs\":[%s]}", (long long)t, n,
+                   s_devs_json);
 
-    if (!gw_child_emit_json("sub.telemetry.batch", body)) {
-        ESP_LOGW(TAG, "[batch] 入队失败（事件队列满？）n=%d", n);
+    if (!gw_child_emit_json("sub.telemetry.batch", s_body)) {
+        s_batch_emit_fail++;
+        ESP_LOGW(TAG, "[batch] 入队失败（事件队列满？）n=%d ⇒ 累计 %u 帧", n,
+                 (unsigned)s_batch_emit_fail);
         return;
     }
     s_win_batch_msg++;
@@ -243,11 +252,12 @@ static void batch_task(void *arg)
         if (++ticks >= 5u) {   /* 5 × 2 s = 10 s */
             ESP_LOGI(TAG,
                      "[stat] 10s recv=%u dup=%u newseq=%u missed=%u batch=%u devs=%u "
-                     "gap_last=%lldms gap_max=%lldms",
+                     "gap_last=%lldms gap_max=%lldms | emit_fail=%u overflow=%u",
                      (unsigned)s_win_recv, (unsigned)s_win_dup,
                      (unsigned)s_win_new_seq, (unsigned)s_win_missed,
                      (unsigned)s_win_batch_msg, (unsigned)s_win_batch_dev,
-                     (long long)s_gap_last_ms, (long long)s_gap_max_ms);
+                     (long long)s_gap_last_ms, (long long)s_gap_max_ms,
+                     (unsigned)s_batch_emit_fail, (unsigned)s_batch_overflow);
             s_win_recv = 0;
             s_win_dup = 0;
             s_win_new_seq = 0;

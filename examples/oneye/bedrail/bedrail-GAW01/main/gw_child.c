@@ -294,6 +294,109 @@ static void hex_upper(const uint8_t *buf, size_t n, char *out, size_t cap)
     out[o] = '\0';
 }
 
+/*
+ * 发现报文里 `macLen` 的取值 = **MAC 的原始字节数 / 段数（固定 6）**，
+ * ⛔ 不是 `mac` 字符串的长度（那是 17）。
+ * 依据（云端逐字）：`SubDeviceIngest.MAC_SEGMENTS = 6`，且它**以 `mac` 自己复算**
+ * （`int macLen = mac == null ? 0 : MAC_SEGMENTS`，见 cloud 仓
+ * `oneye-transport-service/.../SubDeviceIngest.java`）⇒ 网关这一份当前**只是契约占位**：
+ * 保留该键是为了不改既有键名（App 的 `AppDeviceCandidateDto.macLen` 仍按 6 判"有全量 MAC"），
+ * ⚠️ **兼容用，将来删除**；删之前要先确认 App 与服务端都不再读它（⛔ 不要只删网关这一侧）。
+ */
+#define GW_MAC_RAW_BYTES       6
+
+/*
+ * 地址 → 发现报文里的 `mac` 文本：**小写、冒号分隔的六段**（例 `13:57:92:46:81:01`），
+ * 与台账 `dev_device.mac_addr` / `dev_unique_registry` 的 `MAC=` 同序。
+ *
+ * 🔴 为什么必须有这个函数（2026-12-01 生产事故留痕）：
+ *   旧实现把地址缓冲**直接交给 `%s`** 拼进 JSON（旧值逐字留痕，⛔ 不抹：
+ *   `"%s{\"model\":\"%s\",\"productKey\":\"%s\",\"mac\":\"%s\",\"macLen\":6,..."`，
+ *   实参分别是 `s_binds[i].model / product_key / addr`）。只要那个缓冲里装的是**原始字节**
+ *   （含 `0x00` 或其它 < 0x20 的控制字符 —— 历史绑定记录、或任何非规范来源都可能如此），
+ *   `%s` 就会把控制字符**原样写进报文** ⇒ **整条 envelope 不是合法 JSON**
+ *   ⇒ 云端 `reason=envelope`（`Illegal unquoted character ((CTRL-CHAR, code 0))`）**整条拒绝**，
+ *   同批里本来合法的条目也被一起丢掉。⛔ 绝不再把未格式化的地址写进 JSON。
+ *
+ * 字节序的唯一事实源 = link-sdk 的 `oneye_link_addr_str()`（从 `addr[5]` 起打印，高字节在前）；
+ * 本函数只做「解析 + 小写化」，⛔ 不在这里另写 `%02x`（那正是 2026-12-01 修掉的
+ * "与台账互为倒序"事故的成因；link-sdk 侧的同款实现是 `adv_addr_text()`）。
+ *
+ * @param raw 两种合法形态：
+ *            ① 规范文本 `XX:XX:XX:XX:XX:XX`（SDK 发现回调 / NVS 新记录 / `child.pair` 的 addr）；
+ *            ② **6 个原始字节**（历史记录里 `ble_addr_t.val[]` 原样落盘）—— BLE 规范是小端，
+ *               交给 `oneye_link_addr_str()` 反转成台账序。
+ *            其它形态（长度不对 / 段非法 / 空）⇒ false，调用方**该条不上报**：
+ *            宁可少一台候选，⛔ 不发一条会让整批发现结果被云端整条拒收的报文。
+ * @param out 出参，**至少 18 B**（`xx:xx:xx:xx:xx:xx` + `\0`）。
+ * @return true = out 已归一；false = 无法归一（out 置空串）。
+ */
+static bool gw_mac_json_text(const char *raw, char *out, size_t cap)
+{
+    oneye_link_addr_t a = { .addr = { 0 }, .addr_type = 0 };
+    size_t len = 0;
+    char *p;
+
+    if (out == NULL || cap < 18u) {
+        return false;
+    }
+    out[0] = '\0';
+    if (raw == NULL || raw[0] == '\0') {
+        return false;
+    }
+    /* 手写 strnlen：⛔ 不用 strlen —— 原始字节里可能有 0x00，也可能整段没有终止符，
+     * 而 strlen 遇到没有终止符的缓冲会一路读越界。 */
+    while (len < GW_CHILD_ADDR_MAX && raw[len] != '\0') {
+        len++;
+    }
+    if (len == 17u) {
+        /* ① 规范文本：解析交给 SDK（它认 ':' / '-' / 空格），解析失败即非法 */
+        if (!oneye_link_addr_parse(raw, &a)) {
+            return false;
+        }
+    } else if (len == 6u) {
+        /* ② 历史原始字节：按 BLE 小端原样搬进 addr[]，由 SDK 反转打印成台账序 */
+        memcpy(a.addr, raw, sizeof(a.addr));
+        ESP_LOGW(TAG, "发现地址是 6 个原始字节（历史记录）⇒ 按 link-sdk 约定格式化为 MAC 文本，"
+                      "⛔ 不把原始字节写进 JSON");
+    } else {
+        return false;
+    }
+    (void)oneye_link_addr_str(&a, out, cap);
+    if (out[0] == '\0') {
+        return false;
+    }
+    for (p = out; *p != '\0'; p++) {
+        if (*p >= 'A' && *p <= 'F') {
+            *p = (char)(*p - 'A' + 'a');
+        }
+    }
+    return true;
+}
+
+/*
+ * 自检：整串 JSON 里⛔ 不得出现任何 < 0x20 的字节（含 0x00）。
+ * 云端是严格 JSON 解析器 —— 一个控制字符就换回 `reason=envelope` **整条拒绝**，
+ * 而同批里合法的条目也一起丢，所以这里**先在本地判死**：命中 ⇒ 整帧不发。
+ * @param bad_at 非 NULL 时回填第一个违规字节的下标（0 基）。
+ * @return true = 干净。
+ */
+static bool json_no_ctrl(const char *s, size_t *bad_at)
+{
+    if (s == NULL) {
+        return false;
+    }
+    for (size_t i = 0; s[i] != '\0'; i++) {
+        if ((unsigned char)s[i] < 0x20u) {
+            if (bad_at != NULL) {
+                *bad_at = i;
+            }
+            return false;
+        }
+    }
+    return true;
+}
+
 /* 回调里拷原始字节：返回拷走的字节数，*trunc 标出是否被截断（⛔ 不静默截断） */
 static size_t copy_bytes(uint8_t *dst, size_t cap, const uint8_t *src, size_t n, bool *trunc)
 {
@@ -859,12 +962,23 @@ static void gw_disc_on_adv(const char *addr, const char *model, int8_t rssi, voi
 /**
  * 汇总上报 sub.discovered —— 由 gw_child_task 每 GW_DISC_REPORT_MS 调一次。
  *
- * <p>payload：{@code {"items":[{"model","productKey","mac","macLen","rssi"}]}}；
+ * payload：{"items":[{"model","productKey","mac","macLen","rssi"}]}，
+ *   · `mac` = **小写、冒号分隔的六段文本**（例 `13:57:92:46:81:01`，与台账 `dev_device.mac_addr`
+ *     同序），一律由 `gw_mac_json_text()` 产出（字节序来自 link-sdk 的 `oneye_link_addr_str()`，
+ *     ⛔ 不在这里另排一版顺序）；
+ *   · `macLen` = **MAC 的原始字节数 6**（⛔ **不是** `mac` 字符串的长度 17）；
+ *     当前只是契约占位（云端 `SubDeviceIngest` 用 `mac` 自己复算 6/0）⇒ 兼容用，将来删除；
+ *   · `model` / `productKey` = **带长度复制 + 显式 `\0` 终止**（`%.*s` + `snprintf`），
+ *     ⛔ 不用裸 `%s` 去打可能未终止的缓冲。
+ * 🔴 组帧后**必须过 `json_no_ctrl()` 自检**：含任何 < 0x20 的字节 ⇒ 整帧丢弃 + ERROR 告警。
+ *   理由：一个控制字符就让**整条 envelope 非法**，云端 `reason=envelope` 会把同批的合法条目
+ *   一起拒掉（2026-12-01 生产事故）⇒ 本帧宁可不发。
  * 只含发现元数据，⛔ 不含温度/电量（未配对子设备数据不上报，用户 2026-10-23 口径）。
  * 空表/云断 ⇒ 直接返回（⛔ 不发空帧浪费配额）。
  */
 static void gw_disc_report(void)
 {
+    /* 单条最坏长度：model(32) + productKey(32) + mac(17) + 键名/标点(~40) + rssi ⇒ 预留 160 B */
     char body[512];
     size_t used = 0;
     int n = 0;
@@ -879,21 +993,47 @@ static void gw_disc_report(void)
      *   这里把绑定表里的已知子设备也作为候选上报（mac 来自配对/学习到的地址），
      *   保证网关在线时 App 仍能发现它；⛔ 不上报温度/电量，只报身份元数据。 */
     for (int i = 0; i < GW_CHILD_MAX; i++) {
+        char mac[18];
+        char model[GW_CHILD_MODEL_MAX];
+        char pk[GW_CHILD_PK_MAX];
+        int w;
+
         if (!s_binds[i].used || s_binds[i].addr[0] == '\0' ||
             s_binds[i].product_key[0] == '\0') {
             continue;
         }
-        if (used + 96u >= sizeof(body)) {
+        if (used + 160u >= sizeof(body)) {
             break;
         }
-        used += (size_t)snprintf(body + used, sizeof(body) - used,
-                                 "%s{\"model\":\"%s\",\"productKey\":\"%s\",\"mac\":\"%s\","
-                                 "\"macLen\":6,\"rssi\":0}",
-                                 (n > 0) ? "," : "", s_binds[i].model,
-                                 s_binds[i].product_key, s_binds[i].addr);
+        if (!gw_mac_json_text(s_binds[i].addr, mac, sizeof(mac))) {
+            ESP_LOGW(TAG, "发现：绑定 [%d] 的地址无法归一成 MAC 文本（len=%u）⇒ 本条不上报"
+                          "（⛔ 不把原始字节写进 JSON）",
+                     i, (unsigned)strnlen(s_binds[i].addr, GW_CHILD_ADDR_MAX));
+            continue;
+        }
+        /* **带长度**复制并显式终止：源缓冲即使没有 `\0` 也不会越界读、也不会串进相邻字段 */
+        (void)snprintf(model, sizeof(model), "%.*s", (int)sizeof(model) - 1, s_binds[i].model);
+        (void)snprintf(pk, sizeof(pk), "%.*s", (int)sizeof(pk) - 1, s_binds[i].product_key);
+        w = snprintf(body + used, sizeof(body) - used,
+                     "%s{\"model\":\"%s\",\"productKey\":\"%s\",\"mac\":\"%s\","
+                     "\"macLen\":%d,\"rssi\":0}",
+                     (n > 0) ? "," : "", model, pk, mac, GW_MAC_RAW_BYTES);
+        if (w < 0 || (size_t)w >= (sizeof(body) - used)) {
+            /* 截断会出现"半个对象" ⇒ 回退到本条之前，整帧照样能闭合（⛔ 不发残帧） */
+            body[used] = '\0';
+            ESP_LOGW(TAG, "发现：组帧缓冲不足（本条需 %d B，剩 %u B）⇒ 本条及后续不再追加",
+                     w, (unsigned)(sizeof(body) - used));
+            break;
+        }
+        used += (size_t)w;
         n++;
     }
     for (int i = 0; i < GW_DISC_MAX; i++) {
+        char mac[18];
+        char model[GW_CHILD_MODEL_MAX];
+        char pk[GW_CHILD_PK_MAX];
+        int w;
+
         if (!s_disc[i].used) {
             continue;
         }
@@ -918,22 +1058,49 @@ static void gw_disc_report(void)
                 continue;
             }
         }
-        if (used + 96u >= sizeof(body)) {
+        if (used + 160u >= sizeof(body)) {
             break;
         }
-        used += (size_t)snprintf(body + used, sizeof(body) - used,
-                                 "%s{\"model\":\"%s\",\"productKey\":\"%s\",\"mac\":\"%s\","
-                                 "\"macLen\":6,\"rssi\":%d}",
-                                 (n > 0) ? "," : "",
-                                 s_disc[i].model, s_disc[i].product_key, s_disc[i].addr,
-                                 (int)s_disc[i].rssi);
+        if (!gw_mac_json_text(s_disc[i].addr, mac, sizeof(mac))) {
+            ESP_LOGW(TAG, "发现：扫描项 [%d] 的地址无法归一成 MAC 文本（len=%u）⇒ 本条不上报",
+                     i, (unsigned)strnlen(s_disc[i].addr, GW_CHILD_ADDR_MAX));
+            continue;
+        }
+        (void)snprintf(model, sizeof(model), "%.*s", (int)sizeof(model) - 1, s_disc[i].model);
+        (void)snprintf(pk, sizeof(pk), "%.*s", (int)sizeof(pk) - 1, s_disc[i].product_key);
+        w = snprintf(body + used, sizeof(body) - used,
+                     "%s{\"model\":\"%s\",\"productKey\":\"%s\",\"mac\":\"%s\","
+                     "\"macLen\":%d,\"rssi\":%d}",
+                     (n > 0) ? "," : "", model, pk, mac,
+                     GW_MAC_RAW_BYTES, (int)s_disc[i].rssi);
+        if (w < 0 || (size_t)w >= (sizeof(body) - used)) {
+            body[used] = '\0';
+            ESP_LOGW(TAG, "发现：组帧缓冲不足（本条需 %d B，剩 %u B）⇒ 本条及后续不再追加",
+                     w, (unsigned)(sizeof(body) - used));
+            break;
+        }
+        used += (size_t)w;
         n++;
     }
     (void)snprintf(body + used, sizeof(body) - used, "]}");
     if (n <= 0) {
         return;
     }
+    /* 🔴 本地自检（2026-12-01）：控制字符一律不发 —— 否则云端 reason=envelope 整条拒绝。 */
+    {
+        size_t bad = 0;
+
+        if (!json_no_ctrl(body, &bad)) {
+            ESP_LOGE(TAG, "★ 自检失败：sub.discovered 第 %u B 处是控制字符 ⇒ **整帧丢弃**"
+                          "（⛔ 不发：云端会以 reason=envelope 整条拒绝，连同本批合法条目）",
+                     (unsigned)bad);
+            return;
+        }
+    }
     s_disc_last_report_ms = now;
+    /* 自检留痕：把构造出的 JSON 原文打到日志，供串口/主机侧核对"无 < 0x20 字节"。 */
+    ESP_LOGI(TAG, "[自检] sub.discovered JSON %u B，无任何 < 0x20 字节：%s",
+             (unsigned)strlen(body), body);
     if (emit_event("sub.discovered", body)) {
         ESP_LOGI(TAG, "子设备发现已上报：%d 台（%s）", n, body);
     }

@@ -343,14 +343,26 @@ menu "oneye 甲型网关（上云 / BLE 配网）"
     config ONEYE_FW_MQTT_TXQ_BYTES
         int "MQTT 发送队列容量（字节；注入 SDK 的 ONEYE_MQTT_TXQ_BYTES）"
         range 512 65536
-        default 8192
+        default 4096
         help
             SDK 缺省 **16384 B**；本工程 2026-10-20 取 **4096**，
             🔴 2026-10-23 降到 **2048**（旧值 4096 逐字留痕，⛔ 不抹）。队列满 ⇒ publish 返回 -7（可见）。
             🔴 2026-12-01 抬到 **8192**（旧值 2048 逐字留痕，⛔ 不抹）：
               实测 `txq=1066/2048 slots=16/16` —— 2048 B 只装得下 2–3 条 sub.telemetry.batch
               （单条约 300–900 B），链路一抖就满，随后每次 publish 都 -7。
-              S3 内部 RAM 余量足够，8192 B ≈ 10 帧 ≈ 20 s 的批量快照。
+              8192 B ≈ 10 帧 ≈ 20 s 的批量快照。
+            🔴 2026-12-01 回退到 **4096**（启动可靠性；旧值逐字留痕，⛔ 不抹）——取值演变：
+              旧值 `4096`（2026-10-20 用户裁定）→ `8192`（commit e3a802b5）→ 新值
+              **`4096`（2026-12-01 回退）**。
+              回退原因：TXQ=8192 时 `gw_child` 任务（**stack 8192**）间歇性创建失败 ——
+              串口 `E gw_child: 工作任务创建失败（内存不足）⇒ child.pair 与 sub.* 都不可用`；
+              创建时 free_internal≈7.3–11.4 KB / largest_internal≈4.6–7.7 KB，凑不出
+              xTaskCreate 要的 8192 B **连续**栈，同一二进制逐次开机结果不同。
+              上一任务实测 TXQ=4096 时 2/2 次能起（最大可用块升到 ≈11 KB）。
+              ⚠️ 本次复测 3 次冷启动只有 1 次起（#1 largest=11264 B 起；#2/#3 largest=7680 B
+              仍失败）⇒ 4096 是**必要不充分**：只补回 4 KB 余量，创建点仍落在
+              `oneye_link_start()` 刚吃完 7–10 KB 的最紧时刻。代价是队列 ≈10 帧 → ≈5 帧。
+              ⛔ 不得改 `gw_child` 的 stack 大小（那是另一件事，不在本次回退范围）。
             队列满时 SDK 按「丢最旧」驱逐未写出的上行帧并计入 dropped_batch（2026-12-01）。
 
     config ONEYE_FW_MQTT_SEND_FAIL_LIMIT

@@ -184,6 +184,14 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
         esp_err_t crc = esp_wifi_connect();
         ESP_LOGI(TAG, "[diag] 断开后 esp_wifi_connect() rc=%d(%s)", (int)crc, esp_err_to_name(crc));
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        /* 2026-12-02〔共存/ACK 修复〕已入网 ⇒ 关闭 Wi-Fi 省电：
+         *   驱动缺省 WIFI_PS_MIN_MODEM 会让 STA 在 DTIM 间隙睡 modem，入向 ACK 的
+         *   处理被推迟到下一个唤醒点；BLE 扫描/连接事件恰好在这段窗口抢射频时，
+         *   ACK 直接丢（现场：publish 5 s 写超时 rc=-4 ⇒ 连续 3 次 link down 重连）。
+         *   ⛔ 只在 GOT_IP（已入网）之后调用，未联网/配网阶段保持驱动缺省。 */
+        esp_err_t ps_rc = esp_wifi_set_ps(WIFI_PS_NONE);
+        ESP_LOGI(TAG, "[wifi] 已入网 ⇒ esp_wifi_set_ps(WIFI_PS_NONE) rc=%d(%s)",
+                 (int)ps_rc, esp_err_to_name(ps_rc));
         ip_event_got_ip_t *evt = (ip_event_got_ip_t *)data;
         esp_ip4addr_ntoa(&evt->ip_info.ip, s_ip, sizeof(s_ip));
         s_connected = true;
@@ -889,4 +897,3 @@ int wifi_prov_call_on_internal_stack(int (*fn)(void *arg), void *arg, uint32_t s
     vSemaphoreDelete(job.done);
     return job.rc;
 }
-

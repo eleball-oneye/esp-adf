@@ -1069,24 +1069,22 @@ static void cloud_start_task(void *arg)
          *    ⛔ 不用 CONFIG_ONEYE_FW_DEVICE_ID（那只是台面占位；甲型必然有分区凭据）。 */
         lcfg.node_id = s_creds.node_id;
         lcfg.max_links = 5;   /* 2026-10-25：2–5 台子设备场景（原 4） */
-        /* 2026-11-18??????? Kconfig ???? 200/200 = ????????????????
-     * ????? T31 ????????? window ??????? */
-    lcfg.scan_interval_ms = CONFIG_ONEYE_LINK_SCAN_ITVL_MS;
-    lcfg.scan_window_ms = CONFIG_ONEYE_LINK_SCAN_WINDOW_MS;
-        /* 2026-10-25〔云链路闪断修复〕扫描窗口 200 ms → 100 ms：
-         *   原值 = 20% 占空比，和 Wi-Fi STA 抢同一套射频 ⇒ 现场出现过 `reason=200`（beacon 超时）
-         *   导致云链路闪断。子设备只有 T31 一台、且连上后就不再需要扫描 ⇒ 降到 10% 足够，
-         *   首次连接最多晚 ~1 s，换来 Wi-Fi 稳定。 */
-#if CONFIG_ONEYE_GAW01_TELE_ALWAYS_SCAN
-        /* 2026-11-19???? TLV ????? = 100 ms?50% ????? Wi-Fi ??????
-         * ??????? TLV ???? ? ??? = ???100% ??????
-         * ?? 2 s ?????????????????TLV 4~6 s ???????
-         * ???Wi-Fi ????????? `esp_coex_preference_set(ESP_COEX_PREFER_BT)` ???
-         * ???????`lcfg.scan_window_ms = 100;` */
-        lcfg.scan_window_ms = lcfg.scan_interval_ms;
-#else
-        lcfg.scan_window_ms = 100;
-#endif
+        /* 2026-12-02〔共存修复〕扫描窗口只由 Kconfig 决定，本文件不再二次覆盖。
+         * 旧值逐字留痕（⛔ 不抹）：
+         *   lcfg.scan_interval_ms = CONFIG_ONEYE_LINK_SCAN_ITVL_MS;
+         *   lcfg.scan_window_ms = CONFIG_ONEYE_LINK_SCAN_WINDOW_MS;
+         *   #if CONFIG_ONEYE_GAW01_TELE_ALWAYS_SCAN
+         *       lcfg.scan_window_ms = lcfg.scan_interval_ms;   // 200/200 = 100%
+         *   #else
+         *       lcfg.scan_window_ms = 100;                     // 固定 100/200 = 50%
+         *   #endif
+         * 这两条把配置值覆盖成 100%/50%，是“BLE 占满射频 ⇒ Wi-Fi 收不到 ACK”
+         * 的上游成因（link-sdk 的 ble_scan_start() 在无连接时还会再顶成 100%）。
+         * 现在交给 link-sdk 按配置算：无连接**原样用配置值**、已连接 interval/2。
+         * ⚠️ 代价：广播型 T31 的 adv 采样率随占空比下降（10% ⇒ 约 1/10 帧），
+         *    遥测更稀疏、云侧在线键可能过期；是否可接受见 2026-12-02 验证报告。 */
+        lcfg.scan_interval_ms = CONFIG_ONEYE_LINK_SCAN_ITVL_MS;
+        lcfg.scan_window_ms = CONFIG_ONEYE_LINK_SCAN_WINDOW_MS;
         /* 🔴 2026-10-26〔MG3 化 · 缓存按资源可配〕断网缓存条数**不再写死 512**（旧值逐字留痕：
          *   原代码 `lcfg.cache_entries = 512;`），改在初始化处按**本机资源**决定：
          *     · 有 PSRAM 且空闲 ≥ 256 KB ⇒ 512 条（可承受较长断网补传）；

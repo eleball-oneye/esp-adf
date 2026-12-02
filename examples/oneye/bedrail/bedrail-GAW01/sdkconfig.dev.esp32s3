@@ -1,0 +1,28 @@
+# =============================================================================
+# GAW01（ESP32-S3-Zero）dev 接入覆盖 —— 2026-12-02（用户批准）
+#
+# 用途：把这块 dev 板指向 dev 环境；**不改变** `sdkconfig.defaults` 的生产缺省
+#       （生产仍是 mqtt.oneye.me:18886 + 严格证书校验）。
+#
+# 背景（实测，2026-12-02）：
+#   · dev 设备面 = dev.oneye.me:18886（8.136.141.88 上的 oneye-emqx-dev，mTLS）。
+#   · 该 broker 的服务端证书 SAN 只有 mqtt.oneye.me / localhost / 127.0.0.1 /
+#     175.178.190.187，**不含 dev.oneye.me**；签发它的 oneye-iot-device-ca
+#     私钥不在本机（全盘与仓库均无）⇒ 无法就地重签一张带 dev.oneye.me 的服务端证书。
+#   · 固件侧 mbedtls 客户端开启 verify_peer 时会做主机名校验 ⇒ 必须临时关校验，
+#     否则 `connect failed`（此前 iot.oneye.me 的 rc=-6 同源）。
+#   · 设备身份仍来自 creds 分区（一机一密 + CA），mTLS 客户端证书照常出示；
+#     TLS_INSECURE 只关闭**对服务端证书链/主机名**的校验，不改变设备身份。
+#
+# ⚠️ 仅限 dev 板：生产构建必须保持 `# CONFIG_ONEYE_FW_TLS_INSECURE is not set`。
+#
+# 用法（不改默认 sdkconfig；产物落独立 build 目录）：
+#   idf.py -B build-s3zero-dev \
+#     -DSDKCONFIG=build-s3zero-dev/sdkconfig \
+#     -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.esp32s3;sdkconfig.defaults.esp32s3.mem;sdkconfig.dev.esp32s3" \
+#     build
+#   然后：idf.py -B build-s3zero-dev -p COM9 flash
+# =============================================================================
+CONFIG_ONEYE_FW_CLOUD_HOST="dev.oneye.me"
+CONFIG_ONEYE_FW_CLOUD_PORT=18886
+CONFIG_ONEYE_FW_TLS_INSECURE=y

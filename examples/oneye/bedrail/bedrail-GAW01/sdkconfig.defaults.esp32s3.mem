@@ -31,12 +31,18 @@ CONFIG_BT_CTRL_BLE_MAX_ACT=3
 # ??????????? cfg ???????
 CONFIG_ONEYE_DEV_SDK_EVENT_Q_BYTES=1024
 CONFIG_ONEYE_DEV_SDK_EVENT_Q_FRAMES=4
-# 2026-12-02〔共存修复〕扫描窗口 200 → 20 ms（10% 占空比）。
-# 旧值逐字留痕（⛔ 不抹）：CONFIG_ONEYE_LINK_SCAN_WINDOW_MS=200
-# 无连接时 link-sdk 原样使用该配置值（⛔ 不再用 interval 顶满 100%）。
-# CONFIG_ONEYE_GAW01_TELE_ALWAYS_SCAN 自本日起不再被 main.c 使用（窗口只由这里决定）。
+# 2026-12-02〔窗口回退〕扫描窗口 20 → 200 ms（回 100% 连续扫描）。
+# 依据（实测，同一镜像 150 s/轮）：
+#   · 20/200（10%）vs 200/200：WANT_WRITE 10 vs 9、rc=-4 10 vs 9、link down 3 vs 4
+#     ⇒ 降占空比对 rc=-4 **无改善**；
+#   · 但广播型子设备遥测从 47 条降到 7 条、`OY adv seen` 167→9 帧/150 s，
+#     且云侧在线键 `…:online:3636726072320` 出现 TTL 过期（ttl=-2）
+#     ⇒ 纯损失，故回退。0% 扫描对照组仍 10 次 rc=-4，已证伪“共存是触发条件”。
+# 旧值逐字留痕（⛔ 不抹）：CONFIG_ONEYE_LINK_SCAN_WINDOW_MS=20
+#   （再旧：=200，即本行回退目标）
+# coex 仍保持 link-sdk 的 PREFER_WIFI、Wi-Fi PS_NONE（两者与 rc=-4 无关，本身合理）。
 CONFIG_ONEYE_LINK_SCAN_ITVL_MS=200
-CONFIG_ONEYE_LINK_SCAN_WINDOW_MS=20
+CONFIG_ONEYE_LINK_SCAN_WINDOW_MS=200
 # =============================================================================
 # 2026-11-18??imBLE central ????????BLE ?????? T31 ??????+ ??????????????
 # ????????/GATT ???????????/RPA ?????????????????????????? ~17 KB

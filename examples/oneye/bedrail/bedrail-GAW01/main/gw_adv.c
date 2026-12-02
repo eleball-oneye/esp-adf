@@ -8,6 +8,12 @@
  *   · 6 s 收不到新 seq ⇒ 判定 stale，上报一次 `online:false`；
  *   · 60 s 未上报过 ⇒ 心跳补一帧（影子不老化）。
  *
+ * ⚠️ 2026-12-02 裁定：**无新数据不发**（上面 stale / 心跳两条**已停用**，原文逐字留痕在上）。
+ *   旧行为 = 无新数据时用缓存重发 `online=true` + **旧 seq** ⇒ 云端按 (node,seq) 判重、
+ *   只续期在线键却不写属性/不投 Kafka ⇒ 在线键永不过期、子设备永远判不了离线。
+ *   新语义：只有本轮收到新 seq（pending）的设备才进批；⛔ 不造 seq、⛔ 不发 online=false、
+ *   ⛔ 不加去抖计数/新字段/新 Topic、⛔ 不改批周期与 Topic 契约。
+ *
  * 出口 JSON（一条消息包含多台）：
  *   {"ts":1732070000,"n":2,"devs":[
  *      {"node":"12:23:34:45:56:88","seq":42,"rssi":-58,
@@ -35,8 +41,8 @@ extern bool gw_child_emit_json(const char *type, const char *json);
 #define GW_TELE_TLV_MAX     64
 #define GW_TELE_NODE_MAX    18
 #define GW_BATCH_MS         2000    /* 批量出口周期 */
-#define GW_STALE_MS         6000    /* 3 个采样周期没新 seq ⇒ stale */
-#define GW_HB_MS            60000   /* 心跳：60 s 至少一帧 */
+#define GW_STALE_MS         6000    /* 旧值留痕：stale 补帧已停用（2026-12-02 无新数据不发） */
+#define GW_HB_MS            60000   /* 旧值留痕：心跳补帧已停用（2026-12-02 无新数据不发） */
 #define GW_REARM_MS         60000   /* 兜底重扫：60 s 一次（原 10 s，减少扫描空窗） */
 
 typedef struct {
@@ -44,7 +50,7 @@ typedef struct {
     bool     used;
     bool     seen;
     bool     pending;           /* 本轮有变化，待批量出口 */
-    bool     stale_reported;
+    bool     stale_reported;    /* 旧字段留痕：2026-12-02 起恒 false（stale 补帧停用） */
     uint8_t  last_seq;
     uint8_t  last_tlv[GW_TELE_TLV_MAX];
     uint8_t  last_tlv_len;
@@ -194,20 +200,24 @@ static void flush_batch(void)
             continue;
         }
 
-        const bool stale = (t - d->last_rx_ms) > GW_STALE_MS;
-        /* stale 帧本身不是"新鲜上报"，⛔ 不能同时触发心跳，否则 stale 期间会每 2 s 重复发。 */
-        const bool hb = !stale && (t - d->last_report_ms) >= GW_HB_MS;
-
-        if (!d->pending && !(stale && !d->stale_reported) && !hb) {
+        /* 2026-12-02 裁定：无新数据不发 —— 只有本轮收到新 seq（pending）的设备才出口。
+         * 旧行为（逐字留痕，2026-12-02 之前）在无新数据时用缓存补帧：
+         *   `const bool stale = (t - d->last_rx_ms) > GW_STALE_MS;`
+         *   `const bool hb = !stale && (t - d->last_report_ms) >= GW_HB_MS;`
+         *   `if (!d->pending && !(stale && !d->stale_reported) && !hb) { continue; }`
+         *   `d->last_report_ms = t;`  ← 心跳基线，每 60 s 重发 online=true + 旧 seq；
+         *   6 s 收不到新 seq 再补一帧 online=false（同样是旧 seq）。
+         * 云端按 (node,seq) 判重：重发只续期在线键、不写属性 ⇒ 子设备永远判不了离线。
+         * 故 stale/心跳补帧一律不发；⛔ 不造 seq、⛔ 不发 online=false、⛔ 不加去抖计数。 */
+        if (!d->pending) {
             continue;
         }
 
         hex_encode(d->last_tlv, d->last_tlv_len, hex, sizeof(hex));
         (void)snprintf(dev, sizeof(dev),
-                       "%s{\"node\":\"%s\",\"seq\":%u,\"rssi\":%d,\"online\":%s,"
-                       "\"hb\":%s,\"tlv\":\"%s\"}",
-                       (n == 0) ? "" : ",", d->node, (unsigned)d->last_seq, (int)d->last_rssi,
-                       stale ? "false" : "true", hb ? "true" : "false", hex);
+                       "%s{\"node\":\"%s\",\"seq\":%u,\"rssi\":%d,\"online\":true,"
+                       "\"hb\":false,\"tlv\":\"%s\"}",
+                       (n == 0) ? "" : ",", d->node, (unsigned)d->last_seq, (int)d->last_rssi, hex);
 
         if (doff + strlen(dev) + 4u >= sizeof(s_devs_json)) {
             s_batch_overflow++;
@@ -217,10 +227,7 @@ static void flush_batch(void)
         n++;
 
         d->pending = false;
-        if (stale) {
-            d->stale_reported = true;
-        }
-        /* 无论 stale / hb / 变化，只要这一轮真的发出去了，就推进基线。 */
+        /* 这一轮真的发出去了 ⇒ 推进基线（仅观测用，不参与出口判据）。 */
         d->last_report_ms = t;
     }
 

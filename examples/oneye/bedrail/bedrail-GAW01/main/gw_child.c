@@ -35,6 +35,7 @@
 
 #include "cJSON.h"
 #include "esp_err.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_system.h"
@@ -2353,27 +2354,121 @@ static void gw_child_task(void *arg)
     }
 }
 
+/* ---------------------------------------------------------------- 失败回滚（2026-12-02 泄漏修复）
+ *
+ * 🔴 既有缺陷（真机实测）：`gw_child_report_start()` 在建**工作任务**这一步失败时，前面已建的
+ *   两个队列**留在堆上**（命令队列 ≈2.4 KB + 事件队列 ≈0.8 KB）⇒ `[res] phase=cloud-start`
+ *   的 free 少 3.5 KB，网关再也发不出 `sub.telemetry.batch`（子设备恒离线）。
+ *   病态启动下 largest 只有 7680 B < 8192 B 栈需求 ⇒ 该失败会**稳定复现**，等待无用（已两版实测否决）。
+ *
+ * 旧行为逐字留痕（修复前原文，⛔ 不抹）——失败路径**不释放**、句柄也不置空：
+ *     if (s_cmd_q == NULL || s_sub_q == NULL) {
+ *         ESP_LOGE(TAG, "队列创建失败（命令 %u B×%d / 事件 %u B×%d）⇒ child.pair 与 sub.* 都不可用",
+ *                  (unsigned)sizeof(gw_cmd_t), (int)GW_CHILD_CMD_Q_DEPTH,
+ *                  (unsigned)sizeof(gw_sub_evt_t), (int)GW_CHILD_SUB_Q_DEPTH);
+ *         return false;
+ *     }
+ *     if (xTaskCreate(gw_child_task, "gw_child", GW_CHILD_TASK_STACK, NULL,
+ *                     GW_CHILD_TASK_PRIO, &s_task) != pdPASS) {
+ *         s_task = NULL;
+ *         ESP_LOGE(TAG, "工作任务创建失败（内存不足）⇒ child.pair 与 sub.* 都不可用");
+ *         return false;
+ *     }
+ *
+ * 现行为：每步创建结果记进局部 bool ⇒ 任一后续步骤失败按**创建逆序**（任务→事件队列→命令队列）
+ *   释放；每释放一个句柄立即置 NULL（幂等：再看句柄判空，⛔ 不会 double-free），
+ *   下次 `gw_child_report_start()` 会重新创建 ⇒ 可重入。
+ * ⚠️ 必须先删任务再删队列：任务会 `xQueueReceive` 这两个队列（当前失败点在建任务之前，
+ *    顺序仍按此写，避免日后在任务之后新增可失败步骤时踩 use-after-free）。
+ * 本函数**只**在启动路径（cloud-start 任务）调用，不在回调/SDK 上下文。 */
+
+/* 释放前后各打一次内部 RAM 读数：判据点仍是 `[res] phase=cloud-start`，这里只留因果。 */
+static void gw_child_rollback_heap_log(const char *what)
+{
+    ESP_LOGW(TAG, "  [rollback] %s ⇒ free_internal=%u B / largest_internal=%u B",
+             what,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+}
+
+static void gw_child_release_created(const char *why, bool task_created,
+                                     bool sub_q_created, bool cmd_q_created)
+{
+    unsigned free_before = (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    unsigned largest_before = (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+
+    ESP_LOGW(TAG, "启动失败（%s）⇒ 按创建逆序回收已建资源（任务→事件队列→命令队列）", why);
+    ESP_LOGW(TAG, "  [rollback] 释放前 free_internal=%u B / largest_internal=%u B",
+             free_before, largest_before);
+
+    if (task_created && s_task != NULL) {
+        vTaskDelete(s_task);
+        s_task = NULL;
+        /* 栈/TCB 由 idle 任务回收，此后堆读数未必立刻变大 ⇒ 说明写在日志里，别误判"没释放"。 */
+        gw_child_rollback_heap_log("已释放 工作任务（stack 8192 B，栈由 idle 任务回收）");
+    }
+    if (sub_q_created && s_sub_q != NULL) {
+        vQueueDelete(s_sub_q);
+        s_sub_q = NULL;
+        gw_child_rollback_heap_log("已释放 事件队列（sub.* 投递口）");
+    }
+    if (cmd_q_created && s_cmd_q != NULL) {
+        vQueueDelete(s_cmd_q);
+        s_cmd_q = NULL;
+        gw_child_rollback_heap_log("已释放 命令队列（child.pair/unpair 投递口）");
+    }
+
+    {
+        unsigned free_after = (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        unsigned largest_after = (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+
+        ESP_LOGW(TAG, "  [rollback] 释放后 free_internal=%u B（%+d B） / largest_internal=%u B（%+d B）"
+                      "；句柄已置空 ⇒ 下次 start 可重建（⛔ 无 double-free）",
+                 free_after, (int)free_after - (int)free_before,
+                 largest_after, (int)largest_after - (int)largest_before);
+    }
+}
+
 bool gw_child_report_start(void)
 {
+    bool cmd_q_created = false;
+    bool sub_q_created = false;
+
+    /* 幂等入口：任务已在 ⇒ 直接成功（重复调用安全） */
     if (s_task != NULL) {
         return true;
     }
+
+    /* ① 命令队列（若上次部分失败后已置空，这里会重建） */
     if (s_cmd_q == NULL) {
         s_cmd_q = xQueueCreate(GW_CHILD_CMD_Q_DEPTH, sizeof(gw_cmd_t));
+        if (s_cmd_q == NULL) {
+            ESP_LOGE(TAG, "命令队列创建失败（%u B×%d）⇒ 尚未建任何资源，无需回收；child.pair 与 sub.* 都不可用",
+                     (unsigned)sizeof(gw_cmd_t), (int)GW_CHILD_CMD_Q_DEPTH);
+            gw_child_rollback_heap_log("命令队列未建（失败点）");
+            return false;
+        }
+        cmd_q_created = true;
     }
+
+    /* ② 事件队列 */
     if (s_sub_q == NULL) {
         s_sub_q = xQueueCreate(GW_CHILD_SUB_Q_DEPTH, sizeof(gw_sub_evt_t));
+        if (s_sub_q == NULL) {
+            ESP_LOGE(TAG, "事件队列创建失败（%u B×%d）⇒ 回收已建的命令队列",
+                     (unsigned)sizeof(gw_sub_evt_t), (int)GW_CHILD_SUB_Q_DEPTH);
+            gw_child_release_created("事件队列创建失败", false, sub_q_created, cmd_q_created);
+            return false;
+        }
+        sub_q_created = true;
     }
-    if (s_cmd_q == NULL || s_sub_q == NULL) {
-        ESP_LOGE(TAG, "队列创建失败（命令 %u B×%d / 事件 %u B×%d）⇒ child.pair 与 sub.* 都不可用",
-                 (unsigned)sizeof(gw_cmd_t), (int)GW_CHILD_CMD_Q_DEPTH,
-                 (unsigned)sizeof(gw_sub_evt_t), (int)GW_CHILD_SUB_Q_DEPTH);
-        return false;
-    }
+
+    /* ③ 工作任务（真机病态启动的失败点：largest 7680 B < 8192 B 栈需求） */
     if (xTaskCreate(gw_child_task, "gw_child", GW_CHILD_TASK_STACK, NULL,
                     GW_CHILD_TASK_PRIO, &s_task) != pdPASS) {
         s_task = NULL;
-        ESP_LOGE(TAG, "工作任务创建失败（内存不足）⇒ child.pair 与 sub.* 都不可用");
+        ESP_LOGE(TAG, "工作任务创建失败（内存不足）⇒ child.pair 与 sub.* 都不可用；回收两个队列");
+        gw_child_release_created("工作任务创建失败（内存不足）", false, sub_q_created, cmd_q_created);
         return false;
     }
     ESP_LOGI(TAG, "子设备上报任务已起（stack=%d）：命令 %u B×%d / 事件 %u B×%d；"

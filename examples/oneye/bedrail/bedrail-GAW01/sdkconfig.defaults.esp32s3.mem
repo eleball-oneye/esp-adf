@@ -2,8 +2,15 @@
 # bedrail-GAW01 ?? S3-Zero ? PSRAM??? RAM ??????? C6 ? mem ???????????
 # =============================================================================
 
+# 2026-12-02〔rc=-4 根因〕Wi-Fi 动态 RX 缓冲 6 → 16（IDF 缺省 32）。
+# 旧值逐字留痕（⛔ 不抹）：CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=6
+# 依据（同一镜像 150 s/轮，COM9）：6 时 WANT_WRITE=9、rc=-4=9、link down=5；
+# 16 时连续三轮 WANT_WRITE=0、rc=-4=0、link down=0、mqtt_pub +30/+32/+35。
+# 机制：RX pbuf 不足 ⇒ 入向 ACK/PUBACK 被丢 ⇒ TCP sndbuf 满 ⇒ 写 5 s 超时。
+# 代价：动态缓冲按需分配（非预分配）；cloud-start free/largest 实测 28.5–28.7 KB/13.3–19.5 KB，
+#       闸门 12288/6144 通过（另测 STATIC 3→6 多耗 4.8 KB、RX_BA 2→6 均无额外收益，已回退）。
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=3
-CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=6
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16
 CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=16
 CONFIG_ESP_WIFI_TX_BA_WIN=3
 CONFIG_ESP_WIFI_RX_BA_WIN=2

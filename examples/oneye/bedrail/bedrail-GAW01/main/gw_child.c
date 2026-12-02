@@ -104,17 +104,32 @@ static const char *TAG = "gw_child";
 #define GW_BATTERY_TLV_FRESH_MS (10 * 60 * 1000)
 
 /* 队列深度：命令很罕见（配对/解绑），子设备事件每 2 s 一帧 */
-#define GW_CHILD_CMD_Q_DEPTH   2
+/* 2026-12-02〔第一批补偿〕：2 → 1。
+ *   旧值逐字留痕（⛔ 不抹）：`#define GW_CHILD_CMD_Q_DEPTH   2`
+ *   为什么必须先改这里：单条 `gw_cmd_t` = 1212 B（内含 1 KB 档案正文），深度 2 常驻
+ *   **2424 B** 内部 RAM；云端命令（child.pair/unpair）是低频且带 id 可重发的，
+ *   队列满时**丢新**由云侧重发兜底 ⇒ 深度 1 已够，且直接回收 1212 B。
+ *   ⚠️ 这不是"能省就省"：第 3 项（event 队列 4096→2048）在**本工程实际已是
+ *   1 KB/1 KB**（见 main.c ev_cfg 与 sdkconfig.defaults.esp32s3.mem），
+ *   第一批的 8–10 KB 目标里缺的那 4 KB 没有"现成的 4 KB"可减，只能从这类
+ *   常驻队列补足；⛔ 不动 BLE 扫描占空比、不动 TXQ 4096/超时/判死/闸门阈值。 */
+#define GW_CHILD_CMD_Q_DEPTH   1
 /* 🔴 2026-10-23 真机：队列 8 起来后出现 `子设备事件队列满`（上报任务没出队时积压 16 s）。
  * 旧值逐字留痕（⛔ 不抹）：`#define GW_CHILD_SUB_Q_DEPTH   8`
  * 现 = 4：**宁丢不堵**（帧是 2 s 一帧的遥测，丢几帧不影响云端趋势；堵住会连命令回执一起拖死）。 */
 #define GW_CHILD_SUB_Q_DEPTH   4
 
-/* 工作任务：栈 4096（要跑 NVS 写 + 档案 JSON 解析）；优先级与 gw_state 同级 */
+/* 工作任务：栈（要跑 NVS 写 + 档案 JSON 解析）；优先级与 gw_state 同级 */
 /* 🔴 2026-10-23 真机：4096 会 `A stack overflow in task gw_child`（组帧/JSON/hex 全在本任务）。
  * 旧值逐字留痕（⛔ 不抹）：`#define GW_CHILD_TASK_STACK    4096`
- * 现 = 8192（与 link/event 回调侧解耦；本任务只做解析/上报，8192 足够且仍在内部 RAM 富余区）。 */
-#define GW_CHILD_TASK_STACK    8192
+ * 2026-12-02〔内部 RAM 裁剪第一批〕：**8192 → 6144**。
+ *   旧值逐字留痕（⛔ 不抹）：`#define GW_CHILD_TASK_STACK    8192`
+ *   （该值在 2026-10-23 引入；2026-12-02 的实测事实 = largest_internal=7680 B 时
+ *    `xTaskCreate(8192)` 仍失败 ⇒ 子设备链路整条不建，网关 15 s 重启）。
+ *   先降到 6144 并**加 HWM 监控**（见 gw_child_task 里每 30 s 的 `[stack] ... HWM`）；
+ *   判据 = 峰值余量 ≥512 B，否则回退 8192 并报告（⛔ 不为省 RAM 冒栈溢出）。
+ * ⚠️ 不要同时改 BLE 扫描占空比（本批不动实时性）。 */
+#define GW_CHILD_TASK_STACK    6144
 #define GW_CHILD_TASK_PRIO     4
 #define GW_CHILD_POLL_MS       50
 
@@ -2273,9 +2288,26 @@ static void handle_cmd(const gw_cmd_t *c)
 
 static void gw_child_task(void *arg)
 {
+    unsigned loop = 0;
     (void)arg;
+
+    /* 2026-12-02〔第一批 · 栈裁剪留证〕：6144 是否够用**只看实测 HWM**。
+     * `uxTaskGetStackHighWaterMark` 返回**字**（ESP32-S3 的 StackType_t = 4 B）
+     * ⇒ 打印前 ×4 换成字节；判据 = 余量 ≥512 B（含 6144 这个档位的安全垫）。 */
+    ESP_LOGI(TAG, "[stack] gw_child 已起：配置 %d B（旧值 8192 留痕见 GW_CHILD_TASK_STACK）",
+             (int)GW_CHILD_TASK_STACK);
     for (;;) {
         gw_cmd_t cmd;
+
+        if ((++loop % 600u) == 0u) {   /* 50 ms/轮 ⇒ 约 30 s 一次（与 stats 同一节拍） */
+            unsigned hwm_words = (unsigned)uxTaskGetStackHighWaterMark(NULL);
+            unsigned hwm_b = hwm_words * 4u;
+            bool sane = (hwm_b <= (unsigned)GW_CHILD_TASK_STACK);
+            ESP_LOGI(TAG, "[stack] gw_child HWM raw=%u words / %u B（配置 %d B）⇒ %s",
+                     hwm_words, hwm_b, (int)GW_CHILD_TASK_STACK,
+                     !sane ? "**读数无效（>栈，见报告：HWM 单位/填充异常）**"
+                           : ((hwm_b >= 512u) ? "ok（余量≥512 B）" : "**余量<512 B ⇒ 回退 8192**"));
+        }
 
         /* 2026-10-26：云断清队列申请——在本任务（普通上下文）里执行，⛔ 不在 SDK 回调里调 SDK。 */
         if (s_purge_req) {

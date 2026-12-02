@@ -243,7 +243,11 @@ static char          s_ui_model[32] = "T31";   /* link 事件里整体覆盖写�
 #define GW_CLOUD_TASK_PRIO  4
 #define GW_STATE_TASK_STACK 4096
 #define GW_STATE_TASK_PRIO  4
-#define GW_STATS_TASK_STACK 4096
+/* 统计任务只做日志（一次性读 link 统计 + 逐子设备打印），不碰 TLS/NVS/JSON。
+ * 2026-12-02〔内部 RAM 裁剪第一批〕：4096 → 2048。
+ *   旧值逐字留痕（⛔ 不抹）：`#define GW_STATS_TASK_STACK 4096`
+ *   加 HWM 留证（见 stats_task 每个 30 s tick）；余量不足 ⇒ 回退 4096 并报告。 */
+#define GW_STATS_TASK_STACK 2048
 #define GW_STATS_TASK_PRIO  3
 
 /* BOOT 键（ESP32-S3 板上 GPIO0，低有效、有外部上拉；同时是 strapping 脚 ⇒ 只在启动后读） */
@@ -683,6 +687,17 @@ static void stats_task(void *arg)
                      (unsigned long long)info.frames, (unsigned long long)info.dropped);
         }
         res_report("stats-tick");
+        /* 2026-12-02〔第一批 · 栈裁剪留证〕：HWM 单位 = 字（S3 为 4 B）⇒ 打印前 ×4。
+         * 判据：余量 ≥512 B 才保留 2048，否则回退 4096 并报告。 */
+        {
+            unsigned hwm_words = (unsigned)uxTaskGetStackHighWaterMark(NULL);
+            unsigned hwm_b = hwm_words * 4u;
+            bool sane = (hwm_b <= (unsigned)GW_STATS_TASK_STACK);
+            ESP_LOGI(TAG, "[stack] gw_stats HWM raw=%u words / %u B（配置 %d B）⇒ %s",
+                     hwm_words, hwm_b, (int)GW_STATS_TASK_STACK,
+                     !sane ? "**读数无效（>栈）**"
+                           : ((hwm_b >= 512u) ? "ok（余量≥512 B）" : "**余量<512 B ⇒ 回退 4096**"));
+        }
     }
 }
 

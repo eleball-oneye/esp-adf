@@ -246,8 +246,15 @@ static char          s_ui_model[32] = "T31";   /* link 事件里整体覆盖写�
 /* 统计任务只做日志（一次性读 link 统计 + 逐子设备打印），不碰 TLS/NVS/JSON。
  * 2026-12-02〔内部 RAM 裁剪第一批〕：4096 → 2048。
  *   旧值逐字留痕（⛔ 不抹）：`#define GW_STATS_TASK_STACK 4096`
- *   加 HWM 留证（见 stats_task 每个 30 s tick）；余量不足 ⇒ 回退 4096 并报告。 */
-#define GW_STATS_TASK_STACK 2048
+ *   加 HWM 留证（见 stats_task 每个 30 s tick）；余量不足 ⇒ 回退 4096 并报告。
+ * 🔴 2026-12-02〔第二批实测回退 4096〕：第一批没等到这一天 —— 当时内存闸门从没过，
+ *   stats 任务在 cloud-start 后**创建失败**（日志 `统计任务创建失败`），所以 2048 的
+ *   栈从未真正跑满；第二批把闸门抬过 12288/6144 后 stats 任务真的起来了，
+ *   5/5 冷启动在 ~41–43 s 撞 `***ERROR*** A stack overflow in task gw_stats`
+ *   （rst:0xc 重启；2048 B 装不下浮点 printf + 逐子设备打印）。
+ *   旧值逐字留痕（⛔ 不抹）：`#define GW_STATS_TASK_STACK 2048`
+ *   ⇒ 回填 4096（多占 2 KB；cloud-start 仍有 16.7 KB，闸门 12288/6144 不受影响）。 */
+#define GW_STATS_TASK_STACK 4096
 #define GW_STATS_TASK_PRIO  3
 
 /* BOOT 键（ESP32-S3 板上 GPIO0，低有效、有外部上拉；同时是 strapping 脚 ⇒ 只在启动后读） */

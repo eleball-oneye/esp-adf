@@ -701,6 +701,119 @@ static void stats_task(void *arg)
  * ⚠️ 用 volatile：让编译器⛔ 不把它缓存进寄存器（跨任务传递的意图很明确）。 */
 static volatile bool s_ble_fresh_prov;
 
+/* ============================================================================
+ * 9b. cloud-start 内存闸门（fail-closed，2026-12-02）
+ *
+ * ── 阈值依据（⛔ 不是拍脑袋，逐字可查）──────────────────────────────────────
+ *   「阈值依据 = 2026-12-02 10 次冷启动统计（logs/2026-12-02-冷启动统计/）」
+ *   同一固件 10 次硬复位，逐次记录 `[res] phase=cloud-start` 的 free/largest，
+ *   并对照 150 s 内是否出现 `flush 发送失败 rc=-4` / `mqtt link down`：
+ *     · 病态 8/10：free 3388–3604 B（largest 1152–3072）
+ *                   ⇒ 8/8 出现 rc=-4（7–10 次）与 3–5 次 link down（间隔 21–44 s、
+ *                      重连 10.1–11.5 s）⇒ 必然进重连循环；
+ *     · 旧批"健康"2/10：free 6988 / 15544 B（largest 3584 / 7680）⇒ 零超时零重连。
+ *   但 B 批 5 次真机验证（同目录 b-after-fix/）推翻了"6.9 KB 就够"这一条：
+ *     · free 6752 / 6788 / 6920 B（largest 3584）**过闸后仍 rc=-4（3–7 次）+ link down
+ *       1–2 次** —— 那一轮没有绑定的床护栏子设备（无 2 s 批量），B 批有（NVS 1 条 ⇒
+ *       持续 2 s 流量），同一条读数在**有负载**时不够；
+ *     · 真干净的是 free 15332 / 15512 / 15544 B（largest 7680）⇒ 0 次 rc=-4 / 0 次 down。
+ *   ⇒ 最终写死：**free ≥ 12288 B（12 KB）且 largest ≥ 6144 B（6 KB）**。
+ *     12 KB 落在"6.9 KB 有负载仍炸"与"15.3 KB 干净"之间的空档，两批样本 15/15 判定正确：
+ *       A 批 8 病态 + A/B 两批所有 6.7–6.9 KB 轮次全拒（共 12 轮）、
+ *       所有 15.3–15.5 KB 轮次全放行（共 6 轮）。
+ *   建议区间（不是单点）：free ∈ [10240, 14336] B；largest ∈ [6144, 7168] B。
+ *
+ * ── 为什么闸门判据点 = cloud-start（SDK + link 都已起步），而不是 base_start 之前 ──
+ *   ⛔ 不是偷懒，是**启动顺序的物理约束**：本机型内部 RAM 只有 169 KB，TLS/MQTT 会话
+ *   要 ~44 KB、NimBLE central 要 ~47 KB、event 库 5–15 KB。`pre-base-start` 处还剩
+ *   ~140 KB（10 次统计里 10/10 都是 140.5 KB ⇒ 在那里判**永远判不出来**）；
+ *   真正的缺口只在"BLE + event + 子设备任务都起来之后"才现形 —— 那正是
+ *   `[res] phase=cloud-start` 这个点，也正是 A 批统计取数的点（同一口径才能对阈值）。
+ *   同时链路**必须先于** NimBLE 起来（TLS 先占 44 KB，再让 BLE 占 47 KB；
+ *   反过来 BLE 占住 47 KB 后只剩 ~11 KB，TLS 连 44 KB 都申请不到 ⇒ 链路上不来）。
+ *   ⇒ 闸门只能在"整条链已拉起、还没开始发数据"的这一刻判；判不过就**立刻整机重启**
+ *     （⛔ 不让这条病态链路继续跑，也⛔ 不去碰会撞 `oneye_net` 栈溢出的 stop 路径）。
+ *
+ * ── 动作（fail-closed：⛔ 不带病起链路）──────────────────────────────────────
+ *   不足 ⇒ ERROR（带读数与阈值）+ **立即整机重启重掷内存**（`esp_restart()`），
+ *   并在重启前写明"本轮不启动云链路"——重启后内存布局重掷（A 批 10 次里 2 次健康），
+ *   直到某一轮通过闸门为止。
+ *
+ *   🔴 为什么**不用** `oneye_dev_base_stop()` 停链（三版真机实测，⛔ 别好心加回来）：
+ *     2026-12-02 14:39 / 14:41 两版（2 s/4 s/8 s 重试版、单次判定版）都跑过 `stop()`：
+ *       ① 网络线程正卡在 5 s 写超时里 ⇒ `stop()` 的 join(3000 ms) 返回 timeout，链路没关；
+ *       ② 二次/三次再 `stop()` ⇒ **`oneye_net` 栈溢出**
+ *          （`***ERROR*** A stack overflow in task oneye_net has been detected` +
+ *           `rst:0xc (RTC_SW_CPU_RST)`，addr2line 落在 vApplicationStackOverflowHook）⇒ 反而崩；
+ *       ③ 重试期间 heap 被压得更低：free 3348 → 2164 → 608 B。
+ *     证据原文：logs/2026-12-02-冷启动统计/retry-variant-evidence.log
+ *     与 b-after-fix.boot-01（单次版仍崩在 `oneye_net`）。
+ *     ⇒ 本轮**不碰** SDK 的停链路径（`oneye_net` 栈/join 语义另案修），
+ *       用"整机重启"这一条不经过 SDK、也真正能重掷内部 RAM 的路。
+ *
+ * ⚠️ 语义边界（本轮红线，⛔ 不许顺手改）：批量窗口 2 s、TXQ 大小、发送超时 5 s、
+ *   "连续 3 次判死"全部原样保留。本闸门只决定"这一刻要不要让设备带着这条链路继续跑"。
+ * ============================================================================ */
+#define CLOUD_GATE_FREE_MIN_B     12288u   /* 内部 RAM 空闲下限（实测：6.9 KB 有负载仍炸，15.3 KB 干净） */
+#define CLOUD_GATE_LARGEST_MIN_B   6144u   /* 最大连续块下限（实测：3584 仍炸，7680 干净） */
+#define CLOUD_GATE_RESTART_MS       200u   /* 让 ERROR 日志落串口（115200 ≈ 2 KB/s）再重启 */
+
+/* 只读判据：free 与 largest **都**要达标（largest 单独不够也照样写不出去）。 */
+static bool cloud_gate_ok(size_t *free_b, size_t *largest_b)
+{
+    size_t f = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    size_t l = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+
+    if (free_b != NULL) {
+        *free_b = f;
+    }
+    if (largest_b != NULL) {
+        *largest_b = l;
+    }
+    return (f >= (size_t)CLOUD_GATE_FREE_MIN_B) && (l >= (size_t)CLOUD_GATE_LARGEST_MIN_B);
+}
+
+/* 链路是否真的在线。
+ * ⚠️ 必须一起判：**停链后**内存是"好看"的（TLS/MQTT 已释放，free 反而 ~47 KB），
+ *    只按 heap 判会在"链路根本没起来"时误判通过 ⇒ 放着一个反复 TLS 申请失败的 SDK
+ *    在下面自己抖。判据 = free/largest 达标 **且** MQTT 确实已连上。 */
+static bool cloud_gate_link_up(void)
+{
+    oneye_dev_link_status_t st;
+
+    memset(&st, 0, sizeof(st));
+    ONEYE_DEV_STRUCT_INIT(st);
+    if (oneye_dev_base_get_link_status(&st) != ONEYE_DEV_SDK_OK) {
+        return false;
+    }
+    return st.cloud_link_up;
+}
+
+/* 闸门本体：在 `[res] phase=cloud-start` 打完之后调用（此时链路已在、数据面未起量）。 */
+static void cloud_gate_after_cloud_start(void)
+{
+    size_t f = 0;
+    size_t l = 0;
+    bool link_up = cloud_gate_link_up();
+    bool heap_ok = cloud_gate_ok(&f, &l);
+
+    if (link_up && heap_ok) {
+        ESP_LOGI(TAG, "内存闸门：通过（free=%u B / largest=%u B ≥ 阈值 %u/%u）",
+                 (unsigned)f, (unsigned)l,
+                 (unsigned)CLOUD_GATE_FREE_MIN_B, (unsigned)CLOUD_GATE_LARGEST_MIN_B);
+        return;
+    }
+
+    ESP_LOGE(TAG, "内存闸门：**不带病起链路** —— cloud_link_up=%d / cloud-start free=%u B / "
+                  "largest=%u B 低于实测阈值 free≥%u / largest≥%u B",
+             link_up ? 1 : 0, (unsigned)f, (unsigned)l,
+             (unsigned)CLOUD_GATE_FREE_MIN_B, (unsigned)CLOUD_GATE_LARGEST_MIN_B);
+    ESP_LOGE(TAG, "内存闸门：**本轮不启动云链路** ⇒ 立即整机重启重掷内部 RAM"
+                  "（⛔ 不带病链路抖 42 s；停链路径实测会撞 `oneye_net` 栈溢出，另案修）");
+    vTaskDelay(pdMS_TO_TICKS(CLOUD_GATE_RESTART_MS));
+    esp_restart();
+}
+
 static void cloud_start_task(void *arg)
 {
     static oneye_dev_creds_t s_creds;          /* SDK **借用**其中的指针直到 base_init 结束 */
@@ -1049,6 +1162,11 @@ static void cloud_start_task(void *arg)
     }
 
     res_report("cloud-start（SDK + link 都已起步）");
+
+    /* ★ 2026-12-02 内存闸门（fail-closed）：判据点与 A 批统计**逐字同口径**
+     *   （`phase=cloud-start`）。不足 ⇒ ERROR + 立即整机重启重掷，⛔ 不带病起链路。 */
+    cloud_gate_after_cloud_start();
+
     ESP_LOGI(TAG, "云链路 + T31 接入均已就绪；本任务退出（栈让给 BLE/TLS）");
     vTaskDelete(NULL);
 }

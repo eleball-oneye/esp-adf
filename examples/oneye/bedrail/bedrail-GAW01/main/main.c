@@ -705,7 +705,7 @@ static volatile bool s_ble_fresh_prov;
  * 9b. cloud-start 内存闸门（fail-closed，2026-12-02）
  *
  * ── 阈值依据（⛔ 不是拍脑袋，逐字可查）──────────────────────────────────────
- *   「阈值依据 = 2026-12-02 10 次冷启动统计（logs/2026-12-02-冷启动统计/）」
+ *   「阈值依据 = 2026-12-02 十次冷启动统计（logs/2026-12-02-冷启动统计/）」
  *   同一固件 10 次硬复位，逐次记录 `[res] phase=cloud-start` 的 free/largest，
  *   并对照 150 s 内是否出现 `flush 发送失败 rc=-4` / `mqtt link down`：
  *     · 病态 8/10：free 3388–3604 B（largest 1152–3072）
@@ -731,13 +731,54 @@ static volatile bool s_ble_fresh_prov;
  *   `[res] phase=cloud-start` 这个点，也正是 A 批统计取数的点（同一口径才能对阈值）。
  *   同时链路**必须先于** NimBLE 起来（TLS 先占 44 KB，再让 BLE 占 47 KB；
  *   反过来 BLE 占住 47 KB 后只剩 ~11 KB，TLS 连 44 KB 都申请不到 ⇒ 链路上不来）。
- *   ⇒ 闸门只能在"整条链已拉起、还没开始发数据"的这一刻判；判不过就**立刻整机重启**
+ *   ⇒ 闸门只能在"整条链已拉起、还没开始发数据"的这一刻判；判不过就**先原地等待重测**
+ *     （2026-12-02 第二轮；旧行为"立刻整机重启"逐字留痕见下方「旧行为」段）
  *     （⛔ 不让这条病态链路继续跑，也⛔ 不去碰会撞 `oneye_net` 栈溢出的 stop 路径）。
  *
- * ── 动作（fail-closed：⛔ 不带病起链路）──────────────────────────────────────
+ * ── 2026-12-02 第二轮：试过「原地等待重测」，**实测否决**（⛔ 别再改回去）────────
+ *   需求原话：不足时不要立刻 `esp_restart()`，先原地等 1–2 s 重测同一判据点，最多 5 次，
+ *   仍不足才重启；前提是"等待期间不启动云链路"。
+ *   A 版（判据点留在 cloud-start，等 5 × 1500 ms）真机实测（同固件 5 次冷启动 × 150 s）：
+ *     · 病态启动共 21 次判据（3.4–6.9 KB）**0 次恢复**，等待窗里读数**单调下掉**：
+ *       3680→3540→3536→2768 / 6936→6200→1720→1604 / 3576→2984→2392→1800；
+ *     · 判据点在 `oneye_dev_base_start()` **之后**⇒ 链路已 up、2 s 批量照发：每次病态启动
+ *       在等待窗里多出 **1 次 `flush 发送失败 rc=-4`**（第 +5.9 s 触发）—— 正是闸门要杜绝的；
+ *     · 每轮多烧 7.5 s：150 s 内只重掷 7 次（第一轮 9–10 次）⇒ **收敛更慢**，不是更快。
+ *   B 版（把判据点前移到 `oneye_dev_base_start()` 之前，`phase=pre-cloud-start`）：
+ *     · 该点实测 free=140456–140604 B（5/5 次冷启动；A 批 10/10 也是 140.5 KB）
+ *       ⇒ 阈值 12288 的 **11 倍**，永远满足 ⇒ 闸门**退化成空操作**，一个病态轮次也拦不住。
+ *   ⇒ 结论（现行为）：判据点**留在** cloud-start（缺口只在这里现形），不足**立即重启**
+ *     （= 第一轮行为，本文件已回退到它）；`phase=pre-cloud-start` 的读数**保留下来**
+ *     （只记录、不决策），把"缺口发生在 link_start 之后"这件事钉在日志里。
+ *   ⚠️ 为什么"等"修不了：缺口不是"还没稳定"，而是 BLE central + 100% 占空比扫描 + 子设备
+ *     负载长期占着（post-link-init 49856 → event-init 32432 → post-link-start 11344 →
+ *     cloud-start 3540，逐段掉）。要真正"等"，前提是等待期间链路不写（需要 SDK 侧
+ *     暂停语义）或把这几十 KB 的占用降下来 —— 都不是改闸门能解决的。
+ *
+ * ── 现行为（= 2026-12-02 第一轮，逐字留痕，⛔ 不抹）──────────────────────────
  *   不足 ⇒ ERROR（带读数与阈值）+ **立即整机重启重掷内存**（`esp_restart()`），
  *   并在重启前写明"本轮不启动云链路"——重启后内存布局重掷（A 批 10 次里 2 次健康），
  *   直到某一轮通过闸门为止。
+ *   现代码（逐字，⛔ 不抹；上面"立即整机重启"就是它）：
+ *     ESP_LOGE(TAG, "内存闸门：**本轮不启动云链路** ⇒ 立即整机重启重掷内部 RAM"
+ *                   "（⛔ 不带病链路抖 42 s；停链路径实测会撞 `oneye_net` 栈溢出，另案修）");
+ *     vTaskDelay(pdMS_TO_TICKS(CLOUD_GATE_RESTART_MS));
+ *     esp_restart();
+ *
+ * ── BLE 扫描（2026-12-02 第二轮，**如实报告，未动**）─────────────────────────
+ *   曾要求：等待期间别让 BLE 扫描继续占内存 ⇒ 若扫描已开，先关扫描再等。
+ *   只读核对 SDK 后的结论：oneye-link-sdk 里"关扫描"的**唯一公开入口**是 `oneye_link_stop()`，
+ *   它 = `oneye_link_ble_stop()` = `ble_scan_stop()`（`ble_gap_disc_cancel`）
+ *   **+ 断开所有在线子设备** **+ `started=false`（之后不会自动重扫）** —— 这就是一条
+ *   **stop 路径**，正撞本轮红线「⛔ 不要调用 base_stop() / 任何 stop 路径」，
+ *   而且断开子设备会直接打断 2 s 数据面（下一轮还得重连）。
+ *   ⇒ 两轮试验都**没关扫描**（⛔ 不在闸门里 hack SDK）；现行为已无等待窗，更无需关。
+ *     等待期间扫描仍在跑时，它用的是小缓冲，不是缺口的来源（缺口 12 KB 在 link_init→
+ *     link_start 之间），所以"关扫描救闸门"这条路本来也不成立。
+ *   ⚠️ 若要真正"只停扫描、不断连、不置 started"，必须先给 link-sdk 加专用 API（另案）。
+ *
+ * ── 动作（fail-closed：⛔ 不带病起链路）──────────────────────────────────────
+ *   判据不足 ⇒ **不启动云链路** + ERROR（读数/阈值/口径）+ **立即** `esp_restart()`。
  *
  *   🔴 为什么**不用** `oneye_dev_base_stop()` 停链（三版真机实测，⛔ 别好心加回来）：
  *     2026-12-02 14:39 / 14:41 两版（2 s/4 s/8 s 重试版、单次判定版）都跑过 `stop()`：
@@ -750,9 +791,12 @@ static volatile bool s_ble_fresh_prov;
  *     与 b-after-fix.boot-01（单次版仍崩在 `oneye_net`）。
  *     ⇒ 本轮**不碰** SDK 的停链路径（`oneye_net` 栈/join 语义另案修），
  *       用"整机重启"这一条不经过 SDK、也真正能重掷内部 RAM 的路。
+ *       （第二轮曾把"整机重启"改成"原地等 5 次仍不足才做"，实测否决后已**回退**到立即重启；
+ *         停链路径⛔ 两轮都一步没走。）
  *
  * ⚠️ 语义边界（本轮红线，⛔ 不许顺手改）：批量窗口 2 s、TXQ 大小、发送超时 5 s、
  *   "连续 3 次判死"全部原样保留。本闸门只决定"这一刻要不要让设备带着这条链路继续跑"。
+ *   阈值也**不变**：free ≥ 12288 B / largest ≥ 6144 B（⛔ 本轮不改阈值）。
  * ============================================================================ */
 #define CLOUD_GATE_FREE_MIN_B     12288u   /* 内部 RAM 空闲下限（实测：6.9 KB 有负载仍炸，15.3 KB 干净） */
 #define CLOUD_GATE_LARGEST_MIN_B   6144u   /* 最大连续块下限（实测：3584 仍炸，7680 干净） */
@@ -789,7 +833,10 @@ static bool cloud_gate_link_up(void)
     return st.cloud_link_up;
 }
 
-/* 闸门本体：在 `[res] phase=cloud-start` 打完之后调用（此时链路已在、数据面未起量）。 */
+/* 闸门本体：在 `[res] phase=cloud-start` 打完之后调用（此时链路已在、数据面未起量）。
+ * 2026-12-02 第二轮（实测否决）曾改成"原地等 5 × 1500 ms 再重启"，真机证明等待不回内存、
+ *   还会把链路留在病态态里多打出 rc=-4 ⇒ 已回退为**立即重启**（逐字留痕见 9b 注释）。
+ * 🔴 只读：只调 heap_caps_* 与 oneye_dev_base_get_link_status()；本函数不 start、不 stop。 */
 static void cloud_gate_after_cloud_start(void)
 {
     size_t f = 0;
@@ -798,16 +845,19 @@ static void cloud_gate_after_cloud_start(void)
     bool heap_ok = cloud_gate_ok(&f, &l);
 
     if (link_up && heap_ok) {
-        ESP_LOGI(TAG, "内存闸门：通过（free=%u B / largest=%u B ≥ 阈值 %u/%u）",
+        ESP_LOGI(TAG, "内存闸门：通过（free=%u B / largest=%u B ≥ 阈值 %u/%u；口径 = [res] phase=cloud-start）",
                  (unsigned)f, (unsigned)l,
                  (unsigned)CLOUD_GATE_FREE_MIN_B, (unsigned)CLOUD_GATE_LARGEST_MIN_B);
         return;
     }
 
-    ESP_LOGE(TAG, "内存闸门：**不带病起链路** —— cloud_link_up=%d / cloud-start free=%u B / "
-                  "largest=%u B 低于实测阈值 free≥%u / largest≥%u B",
+    ESP_LOGE(TAG, "内存闸门：**判据不足** —— cloud_link_up=%d / cloud-start free=%u B / "
+                  "largest=%u B 低于实测阈值 free≥%u B / largest≥%u B"
+                  "（口径：同一次启动内 `[res] phase=cloud-start` 判据点）",
              link_up ? 1 : 0, (unsigned)f, (unsigned)l,
              (unsigned)CLOUD_GATE_FREE_MIN_B, (unsigned)CLOUD_GATE_LARGEST_MIN_B);
+    /* 2026-12-02 第二轮留痕：这里**不再**原地等 5 × 1500 ms —— 实测 21 次重测 0 次恢复、
+     *   free 单调下掉、每个病态轮次多一次 rc=-4、150 s 内重掷次数由 9–10 掉到 7。 */
     ESP_LOGE(TAG, "内存闸门：**本轮不启动云链路** ⇒ 立即整机重启重掷内部 RAM"
                   "（⛔ 不带病链路抖 42 s；停链路径实测会撞 `oneye_net` 栈溢出，另案修）");
     vTaskDelay(pdMS_TO_TICKS(CLOUD_GATE_RESTART_MS));
@@ -907,6 +957,25 @@ static void cloud_start_task(void *arg)
      *   `oneye_dev_event_report` 依赖 event 库）。判据：`event 库已起（link_start 之后）`
      *   出现在任何 `child.pair` 之前即无影响。
      */
+
+    /* ★ 2026-12-02 第二轮（实测留证）：`pre-cloud-start` = **链路 start 之前**的判据点。
+     *   这里**只测量、只打判据、不决策**（⛔ 不在这里重启、更不在这里等待）。
+     *   为什么只记录：5 次冷启动实测该点 5/5 都是 free=140456–140604 B（阈值 12288 的 11 倍），
+     *   A 批 10/10 也是 140.5 KB ⇒ 在这个点判"不足"永远判不出来，闸门会退化成空操作。
+     *   真正的缺口只在 base_start + link_init + link_start 之后现形（cloud-start 点），
+     *   所以决策仍留在那里。这条读数的作用 = 把"缺口发生在 link_start 之后"钉进日志。 */
+    {
+        size_t f_pre = 0;
+        size_t l_pre = 0;
+        bool ok_pre = cloud_gate_ok(&f_pre, &l_pre);
+
+        res_report("pre-cloud-start（base_start 之前；链路尚未 start）");
+        ESP_LOGI(TAG, "前置判据（只记录、不决策）：free=%u B / largest=%u B / 阈值 %u/%u ⇒ %s",
+                 (unsigned)f_pre, (unsigned)l_pre,
+                 (unsigned)CLOUD_GATE_FREE_MIN_B, (unsigned)CLOUD_GATE_LARGEST_MIN_B,
+                 ok_pre ? "满足（实测该点≈140 KB ⇒ 无判别力，决策在 cloud-start 点）"
+                        : "不足（异常：缺口已前移，回看 9b 注释的启动顺序）");
+    }
 
     res_report("pre-base-start（creds 已装载、MQTT 将申请 RX/TXQ）");
     rc = oneye_dev_base_start();
@@ -1164,7 +1233,9 @@ static void cloud_start_task(void *arg)
     res_report("cloud-start（SDK + link 都已起步）");
 
     /* ★ 2026-12-02 内存闸门（fail-closed）：判据点与 A 批统计**逐字同口径**
-     *   （`phase=cloud-start`）。不足 ⇒ ERROR + 立即整机重启重掷，⛔ 不带病起链路。 */
+     *   （`phase=cloud-start`）。不足 ⇒ ERROR（读数/阈值/口径）+ **立即整机重启**，
+     *   ⛔ 不带病起链路。（第二轮试过"原地等待重测"，真机 21 次判据 0 次恢复 ⇒ 已回退；
+     *   逐字留痕见 9b 注释。） */
     cloud_gate_after_cloud_start();
 
     ESP_LOGI(TAG, "云链路 + T31 接入均已就绪；本任务退出（栈让给 BLE/TLS）");

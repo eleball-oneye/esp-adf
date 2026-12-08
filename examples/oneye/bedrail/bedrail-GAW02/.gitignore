@@ -1,0 +1,10 @@
+# ESP-IDF 构建产物与生成目录
+build/
+managed_components/
+
+# 设备凭据/证书产物（⛔ 不入库：creds.img 含设备私钥）
+deploy/
+
+# 本地日志
+*.log
+sdkconfig.old

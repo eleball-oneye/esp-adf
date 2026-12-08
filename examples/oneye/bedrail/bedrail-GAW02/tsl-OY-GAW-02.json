@@ -1,0 +1,172 @@
+{
+  "schemaVersion": "1.0",
+  "productKey": "OY-GAW-02",
+  "properties": [
+    {
+      "identifier": "power",
+      "name": "开关机",
+      "dataType": {
+        "type": "bool",
+        "specs": {}
+      },
+      "required": true,
+      "accessMode": "r",
+      "columnRole": "column",
+      "reportStrategy": {
+        "mode": "ON_CHANGE_OR_PERIODIC",
+        "minIntervalSec": 1,
+        "fallbackPeriodSec": 300
+      }
+    },
+    {
+      "identifier": "credSource",
+      "name": "凭据来源",
+      "dataType": {
+        "type": "text",
+        "specs": {
+          "length": 16
+        }
+      },
+      "required": false,
+      "accessMode": "r",
+      "columnRole": "column",
+      "reportStrategy": {
+        "mode": "ON_CHANGE",
+        "minIntervalSec": 1,
+        "fallbackPeriodSec": 86400
+      }
+    },
+    {
+      "identifier": "firmwareVersion",
+      "name": "固件版本",
+      "dataType": {
+        "type": "text",
+        "specs": {
+          "length": 32
+        }
+      },
+      "required": true,
+      "accessMode": "r",
+      "columnRole": "TAG",
+      "reportStrategy": {
+        "mode": "ON_CHANGE_OR_PERIODIC",
+        "minIntervalSec": 1,
+        "fallbackPeriodSec": 300
+      }
+    },
+    {
+      "identifier": "model",
+      "name": "设备型号",
+      "dataType": {
+        "type": "text",
+        "specs": {
+          "length": 32
+        }
+      },
+      "required": false,
+      "accessMode": "r",
+      "columnRole": "column",
+      "reportStrategy": {
+        "mode": "ON_CHANGE_OR_PERIODIC",
+        "minIntervalSec": 1,
+        "fallbackPeriodSec": 300
+      }
+    }
+  ],
+  "events": [
+    {
+      "identifier": "sub.online",
+      "name": "子设备上线",
+      "type": "info",
+      "outputData": [
+        {
+          "identifier": "node",
+          "dataType": {
+            "type": "text"
+          }
+        },
+        {
+          "identifier": "model",
+          "dataType": {
+            "type": "text"
+          }
+        },
+        {
+          "identifier": "rssi",
+          "dataType": {
+            "type": "int"
+          }
+        }
+      ]
+    },
+    {
+      "identifier": "sub.offline",
+      "name": "子设备离线",
+      "type": "info",
+      "outputData": [
+        {
+          "identifier": "node",
+          "dataType": {
+            "type": "text"
+          }
+        }
+      ]
+    },
+    {
+      "identifier": "sub.telemetry",
+      "name": "子设备遥测",
+      "type": "info",
+      "outputData": [
+        {
+          "identifier": "node",
+          "dataType": {
+            "type": "text"
+          }
+        },
+        {
+          "identifier": "model",
+          "dataType": {
+            "type": "text"
+          }
+        },
+        {
+          "identifier": "rssi",
+          "dataType": {
+            "type": "int"
+          }
+        },
+        {
+          "identifier": "cmd",
+          "dataType": {
+            "type": "text"
+          }
+        },
+        {
+          "identifier": "tlv",
+          "dataType": {
+            "type": "text"
+          }
+        }
+      ]
+    },
+    {
+      "identifier": "sub.error",
+      "name": "子设备错误",
+      "type": "warn",
+      "outputData": [
+        {
+          "identifier": "node",
+          "dataType": {
+            "type": "text"
+          }
+        },
+        {
+          "identifier": "code",
+          "dataType": {
+            "type": "int"
+          }
+        }
+      ]
+    }
+  ]
+}

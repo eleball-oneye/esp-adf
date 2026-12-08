@@ -1,0 +1,30 @@
+# =============================================================================
+# bedrail-GAW02 内存收敛（ESP32-S3 8 MB PSRAM）
+#
+# 与 GAW01 的关键差别：**没有 Wi-Fi** ⇒ 少了一整块占内部 RAM 的协议栈
+# （GAW01 的 ESP_WIFI_* / 动态 RX 缓冲 / 共存调参在这里全部不需要）。
+# 这里只保留 BLE + 4G-PPP 相关的收敛项。
+# =============================================================================
+
+# ---- NimBLE central：连接/扫描/bonding 全部只留最小可用集 -----------------------
+# 依据：GAW01 在 C6/S3 上实测——多留一条 bond / 多留 8 个 CCCD 就是几 KB 内部 RAM，
+# 而本工程只需要"开机配网一次 + 扫描/连接少量子设备"。
+CONFIG_BT_NIMBLE_MAX_BONDS=1
+CONFIG_BT_NIMBLE_WHITELIST_SIZE=1
+CONFIG_BT_NIMBLE_RPA_TIMEOUT=900
+CONFIG_BT_NIMBLE_ENABLE_CONN_REATTEMPT=n
+CONFIG_BT_NIMBLE_HS_PVCY=n
+CONFIG_BT_NIMBLE_MAX_CCCDS=2
+CONFIG_BT_NIMBLE_ATT_MAX_PREP_ENTRIES=4
+CONFIG_BT_NIMBLE_TRANSPORT_EVT_COUNT=8
+CONFIG_BT_NIMBLE_GAP_DEVICE_NAME_MAX_LEN=16
+
+# ---- oneye-dev-sdk：小缓冲（上行只有百字节级影子/事件）-----------------------------
+CONFIG_ONEYE_DEV_SDK_LOG_BUFFER_BYTES=1024
+CONFIG_ONEYE_DEV_SDK_TX_QUEUE_BYTES=2048
+CONFIG_ONEYE_DEV_SDK_EVENT_OFFLINE_BYTES=1024
+
+# ---- 4G PPP：LCP 保活（运营商侧掉线能自己发现，不必等应用层超时）----------------
+CONFIG_LWIP_ENABLE_LCP_ECHO=y
+CONFIG_LWIP_LCP_ECHOINTERVAL=60
+CONFIG_LWIP_LCP_MAXECHOFAILS=3

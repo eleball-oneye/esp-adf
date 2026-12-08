@@ -1,0 +1,141 @@
+# =============================================================================
+# bedrail-GAW02 缺省配置（ESP32-S3-A7670E-4G）
+#
+# 叠加顺序（SDKCONFIG_DEFAULTS 按文件顺序施加，后者覆盖前者）：
+#   sdkconfig.defaults              ← 本文件（BLE / 4G-PPP / 甲型档位 / 云端点 / 内存口径）
+#     ; sdkconfig.defaults.esp32s3   ← 板级（16 MB flash / 自定义分区表 / Octal PSRAM）
+#       ; sdkconfig.defaults.esp32s3.mem ← 内存收敛（NimBLE / dev-sdk / mbedTLS）
+#
+# ⚠️ 与 GAW01 的区别：**没有 Wi-Fi 的任何一行**。上行是 4G（A7670E + PPPoS），
+#    射频只有 BLE ⇒ 不需要 ESP_WIFI_* / Wi-Fi 省电 / 共存占空比那一整套调参。
+# =============================================================================
+
+# ---- BLE（NimBLE）：本工程同样是**双角色** -----------------------------------
+#   配网阶段作外设（App 通道），4G 入网后 deinit 整栈，再由 oneye-link-sdk 重建作中心
+#   （observer + central 扫描/连接子设备）。⛔ 关掉任何一个角色位都会让某一段失效。
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=3
+CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=247
+# 控制器实例数 = 连接数 + 广播/扫描实例
+CONFIG_BT_CTRL_BLE_MAX_ACT=5
+# NimBLE 主机任务栈：GAW01 真机验证过的 8192（配网配对帧与 link 帧都在此上下文）
+CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=8192
+CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT=12
+CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT=12
+
+# ---- 4G 上行：lwIP PPPoS（A7670E 走串口拨号，不跑 Wi-Fi）------------------------
+# ⚠️ 这三条是**硬需求**：没有 LWIP_PPP_SUPPORT 就没有 PPP netif；
+#    没有 NOTIFY_PHASE_SUPPORT 就拿不到 PPP 相位事件（排障时只有 IP 事件）。
+CONFIG_LWIP_PPP_SUPPORT=y
+CONFIG_LWIP_PPP_ENABLE_IPV4=y
+CONFIG_LWIP_PPP_NOTIFY_PHASE_SUPPORT=y
+CONFIG_LWIP_PPP_PAP_SUPPORT=y
+CONFIG_LWIP_PPP_CHAP_SUPPORT=y
+CONFIG_LWIP_PPP_MSCHAP_SUPPORT=n
+
+# ---- lwIP / MQTT --------------------------------------------------------------
+CONFIG_LWIP_MAX_SOCKETS=8
+# 单 MQTT + 单 TLS：5.6 KB 的收发窗口用不到，降到 2880 省内部 RAM（GAW01 同口径）
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=2880
+CONFIG_LWIP_TCP_WND_DEFAULT=2880
+CONFIG_MQTT_PROTOCOL_311=y
+CONFIG_MQTT_BUFFER_SIZE=2048
+CONFIG_MQTT_TASK_STACK_SIZE=4096
+
+# ---- 主任务与日志 --------------------------------------------------------------
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
+
+# ---- mbedTLS 单帧上限（严格 TLS 下的**连续**缓冲）--------------------------------
+CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=2048
+CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=1024
+
+# =============================================================================
+# oneye-dev-sdk（分域库开关 + 缓冲口径）
+# ⚠️ defaults 是**按顺序**施加的：依赖 SDK 开关的 `ONEYE_FW_*` 必须写在后面。
+# =============================================================================
+CONFIG_ONEYE_DEV_SDK_ENABLE=y
+CONFIG_ONEYE_DEV_SDK_ENABLE_LINK=y
+CONFIG_ONEYE_DEV_SDK_ENABLE_BLE=y
+# 甲型量产红线：creds 分区缺失/为空时**不许回退**（回退 = 拿公用身份冒充这台设备）
+CONFIG_ONEYE_DEV_CREDS_REQUIRED=y
+CONFIG_ONEYE_DEV_SDK_LOG_LEVEL=3
+CONFIG_ONEYE_DEV_SDK_TX_QUEUE_BYTES=4096
+CONFIG_ONEYE_DEV_SDK_LOG_BUFFER_BYTES=8192
+CONFIG_ONEYE_DEV_SDK_EVENT_OFFLINE_BYTES=4096
+CONFIG_ONEYE_DEV_SDK_ENABLE_MPP=n
+CONFIG_ONEYE_DEV_SDK_EVENT_Q_BYTES=1024
+CONFIG_ONEYE_DEV_SDK_EVENT_Q_FRAMES=4
+
+# ---- 档位与配网通道（甲型）-----------------------------------------------------
+CONFIG_ONEYE_FW_ONBOARDING_ROLE_ALPHA=y
+CONFIG_ONEYE_FW_DEV_CRED_REQUIRED=y
+CONFIG_ONEYE_FW_ENABLE_BLE_PROV=y
+CONFIG_ONEYE_FW_BLE_PROV_PAIRING_WINDOW_S=300
+# CONFIG_ONEYE_FW_BLE_PROV_KEY_GATE is not set   # 缺省 n：开机即广播
+# CONFIG_ONEYE_FW_DIAG_PROV_TRACE is not set
+
+# ---- 机型 / 身份占位 / 版本 ----------------------------------------------------
+# ⚠️ PRODUCT_KEY 与 DEVICE_ID 都是**占位/机型**，⛔ 不是身份：真实身份只来自 creds 分区
+CONFIG_ONEYE_FW_PRODUCT_KEY="OY-GAW-02"
+CONFIG_ONEYE_FW_DEVICE_ID="BEDRAIL-GAW02"
+CONFIG_ONEYE_FW_VERSION="0.1.0-bedrail-gaw02"
+CONFIG_ONEYE_FW_STATUS_INTERVAL_S=0
+
+# ---- 云端点 / 承载：**必须钉死**（掉回占位值 = 设备能起来但连不到平台）----------
+CONFIG_ONEYE_FW_TRANSPORT_TLS=y
+CONFIG_ONEYE_FW_CLOUD_HOST="mqtt.oneye.me"
+CONFIG_ONEYE_FW_CLOUD_PORT=18886
+# CONFIG_ONEYE_FW_TLS_INSECURE is not set
+
+# ---- MQTT 收发缓冲上界（注入点 = 根 CMakeLists 的 target_compile_definitions）----
+CONFIG_ONEYE_FW_MQTT_RX_BUF_BYTES=2048
+CONFIG_ONEYE_FW_MQTT_TXQ_BYTES=4096
+CONFIG_ONEYE_FW_MQTT_SEND_FAIL_LIMIT=3
+CONFIG_ONEYE_FW_MQTT_RETRY_BASE_MS=300
+
+# ---- 配网宽限窗 / 子设备遥测 ---------------------------------------------------
+CONFIG_ONEYE_T31_PROV_GRACE_SEC=20
+CONFIG_ONEYE_T31_GW_SUB_TELE_MIN_MS=0
+
+# ---- BLE 扫描占空比（只由这里决定；⛔ main.c 不再二次覆盖）---------------------
+CONFIG_ONEYE_LINK_SCAN_ITVL_MS=200
+CONFIG_ONEYE_LINK_SCAN_WINDOW_MS=200
+
+# ---- 广播型子设备（床护栏传感器）-----------------------------------------------
+CONFIG_ONEYE_GAW02_TELE_MAX_DEV=8
+CONFIG_ONEYE_GAW02_TELE_KEEPALIVE_MS=30000
+CONFIG_ONEYE_GAW02_TELE_TEMP_DEADBAND=50
+CONFIG_ONEYE_GAW02_TELE_BATT_DEADBAND=2
+# CONFIG_ONEYE_GAW02_TELE_SIM is not set
+CONFIG_ONEYE_GAW02_TELE_ALWAYS_SCAN=y
+
+# ---- GAW02 新增：4G 上行 -------------------------------------------------------
+CONFIG_ONEYE_GAW02_4G_UART_TX_GPIO=18
+CONFIG_ONEYE_GAW02_4G_UART_RX_GPIO=17
+CONFIG_ONEYE_GAW02_4G_UART_BAUD=115200
+CONFIG_ONEYE_GAW02_4G_DIAL_NUM="*99***1#"
+# 留空 = 按 IMSI 自动选 cmnet / 3gnet / ctnet
+CONFIG_ONEYE_GAW02_4G_APN=""
+CONFIG_ONEYE_GAW02_4G_REG_TIMEOUT_S=180
+CONFIG_ONEYE_GAW02_4G_DIAL_RETRY_S=10
+CONFIG_ONEYE_GAW02_4G_AT_LOG=y
+CONFIG_ONEYE_GAW02_PROV_ON_BOOT=y
+# ⚠️ 必须与云端该机型的 model 配置一致（本产品线云端配的是 T31）
+CONFIG_ONEYE_GAW02_SHADOW_MODEL="T31"
+
+# ---- GAW02 新增：喇叭播报（霍尔 1→0）------------------------------------------
+CONFIG_ONEYE_GAW02_ANNOUNCE_ENABLE=y
+CONFIG_ONEYE_GAW02_ANNOUNCE_MODE_TTS=y
+CONFIG_ONEYE_GAW02_ANNOUNCE_TEXT="围栏被解锁"
+CONFIG_ONEYE_GAW02_ANNOUNCE_FILE="/unlock.mp3"
+CONFIG_ONEYE_GAW02_ANNOUNCE_DEBOUNCE_MS=3000

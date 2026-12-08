@@ -1,0 +1,372 @@
+# GAW02 · 本地 Kconfig（工程选项）
+#
+# ⚠️ 2026-12-03 重建：原文件在一次 PowerShell 文本改写中被打乱编码（UTF-8 被按 GBK
+#    读入再写出），原注释/帮助已不可恢复。本版按「本工程定义的符号 + 当时 sdkconfig 取值」
+#    重建：符号、类型、默认值逐项一致（行为不变），帮助文本从简。
+#    ⛔ 不要再用 PowerShell `Get-Content -Raw | Set-Content` 改本文件（会再次打乱中文）。
+
+menu "GAW02 · 4G / 配网 / 按键"
+
+    config ONEYE_GAW02_4G_UART_TX_GPIO
+        int "ONEYE_GAW02_4G_UART_TX_GPIO"
+        default 18
+
+    config ONEYE_GAW02_4G_UART_RX_GPIO
+        int "ONEYE_GAW02_4G_UART_RX_GPIO"
+        default 17
+
+    config ONEYE_GAW02_4G_UART_BAUD
+        int "ONEYE_GAW02_4G_UART_BAUD"
+        default 115200
+
+    config ONEYE_GAW02_4G_DIAL_NUM
+        string "ONEYE_GAW02_4G_DIAL_NUM"
+        default "*99***1#"
+
+    config ONEYE_GAW02_4G_APN
+        string "ONEYE_GAW02_4G_APN"
+        default ""
+
+    config ONEYE_GAW02_4G_REG_TIMEOUT_S
+        int "ONEYE_GAW02_4G_REG_TIMEOUT_S"
+        default 180
+
+    config ONEYE_GAW02_4G_DIAL_RETRY_S
+        int "ONEYE_GAW02_4G_DIAL_RETRY_S"
+        default 10
+
+    config ONEYE_GAW02_4G_AT_LOG
+        bool "ONEYE_GAW02_4G_AT_LOG"
+        default y
+
+    config ONEYE_GAW02_PROV_ON_BOOT
+        bool "ONEYE_GAW02_PROV_ON_BOOT"
+        default y
+
+    config ONEYE_GAW02_SHADOW_MODEL
+        string "ONEYE_GAW02_SHADOW_MODEL"
+        default "T31"
+
+    config ONEYE_GAW02_BLE_ADV_BTN_GPIO
+        int "ONEYE_GAW02_BLE_ADV_BTN_GPIO"
+        default 0
+
+endmenu
+
+menu "GAW02 · 播报"
+
+    config ONEYE_GAW02_ANNOUNCE_ENABLE
+        bool "ONEYE_GAW02_ANNOUNCE_ENABLE"
+        default y
+
+    config ONEYE_GAW02_ANNOUNCE_MODE_LOCAL
+        bool "ONEYE_GAW02_ANNOUNCE_MODE_LOCAL"
+        default y
+        help
+            🔴 2026-12-07〔播报抢链路批〕：本地 I2S 播放（⛔ 不占 AT ⇒ 不断 4G 链路）。
+
+            A7670E 在 PPP 数据态下收不了 AT，TTS 播报必须 `+++` 退命令态 ⇒ 整条 4G
+            数据面断 15~50 s 再重拨（实测"喇叭响了、云端状态十几秒后才变"）。
+            本档把播报搬到 ESP32 侧 I2S，播内嵌 PCM（`announce_pcm.h`，SAPI 合成
+            「围栏被解锁」约 1.2 s），**完全不碰 AT**。
+
+            ⚠️ 这块 Waveshare 板 ESP32 侧没有音频输出（喇叭接口在 A7670E 上）⇒
+            必须外接 I2S 功放（如 MAX98357A）＋ 8Ω 喇叭，三根线接下面配的 GPIO。
+
+    config ONEYE_GAW02_ANNOUNCE_MODE_TTS
+        bool "ONEYE_GAW02_ANNOUNCE_MODE_TTS"
+        default n
+
+    config ONEYE_GAW02_ANNOUNCE_MODE_FILE
+        bool "ONEYE_GAW02_ANNOUNCE_MODE_FILE"
+        default n
+
+    config ONEYE_GAW02_ANNOUNCE_MODE_BOTH
+        bool "ONEYE_GAW02_ANNOUNCE_MODE_BOTH"
+        default n
+
+    config ONEYE_GAW02_ANNOUNCE_MODE_OFF
+        bool "ONEYE_GAW02_ANNOUNCE_MODE_OFF"
+        default n
+
+    config ONEYE_GAW02_ANNOUNCE_I2S_BCLK_GPIO
+        int "本地播报 I2S BCLK GPIO"
+        range 0 48
+        default 4
+
+    config ONEYE_GAW02_ANNOUNCE_I2S_LRCK_GPIO
+        int "本地播报 I2S LRCK(WS) GPIO"
+        range 0 48
+        default 5
+
+    config ONEYE_GAW02_ANNOUNCE_I2S_DIN_GPIO
+        int "本地播报 I2S DIN（→ 功放 DIN/SD）GPIO"
+        range 0 48
+        default 6
+
+    config ONEYE_GAW02_ANNOUNCE_I2S_VOLUME_PCT
+        int "本地播报音量（百分比，软件缩放）"
+        range 10 100
+        default 60
+
+    config ONEYE_GAW02_ANNOUNCE_TEXT
+        string "ONEYE_GAW02_ANNOUNCE_TEXT"
+        default "围栏被解锁"
+
+    config ONEYE_GAW02_ANNOUNCE_FILE
+        string "ONEYE_GAW02_ANNOUNCE_FILE"
+        default "/unlock.mp3"
+
+    config ONEYE_GAW02_ANNOUNCE_DEBOUNCE_MS
+        int "ONEYE_GAW02_ANNOUNCE_DEBOUNCE_MS"
+        default 3000
+
+    config ONEYE_GAW02_ANNOUNCE_BENCH_TEST
+        bool "ONEYE_GAW02_ANNOUNCE_BENCH_TEST"
+        default n
+
+endmenu
+
+menu "GAW02 · 台面调试"
+
+    config ONEYE_GAW02_BENCH_NO_CREDS_LINK
+        bool "ONEYE_GAW02_BENCH_NO_CREDS_LINK"
+        default y
+
+endmenu
+
+menu "GAW02 · 子设备遥测（T31）"
+
+    config ONEYE_T31_ROLE_GATEWAY
+        bool "ONEYE_T31_ROLE_GATEWAY"
+        default y
+
+    config ONEYE_T31_ROLE_SUBDEV
+        bool "ONEYE_T31_ROLE_SUBDEV"
+        default n
+
+    config ONEYE_T31_SUB_TEMP_REPORT_MS
+        int "ONEYE_T31_SUB_TEMP_REPORT_MS"
+        default 2000
+
+    config ONEYE_T31_GW_STATE_MIN_MS
+        int "ONEYE_T31_GW_STATE_MIN_MS"
+        default 5000
+
+    config ONEYE_T31_GW_SUB_TELE_MIN_MS
+        int "ONEYE_T31_GW_SUB_TELE_MIN_MS"
+        default 0
+
+    config ONEYE_T31_PROV_GRACE_SEC
+        int "ONEYE_T31_PROV_GRACE_SEC"
+        default 20
+
+    config ONEYE_T31_LCD_ENABLE
+        bool "ONEYE_T31_LCD_ENABLE"
+        default n
+
+    config ONEYE_GAW02_TELE_MAX_DEV
+        int "ONEYE_GAW02_TELE_MAX_DEV"
+        default 8
+
+    config ONEYE_GAW02_TELE_KEEPALIVE_MS
+        int "ONEYE_GAW02_TELE_KEEPALIVE_MS"
+        default 30000
+
+    config ONEYE_GAW02_TELE_TEMP_DEADBAND
+        int "ONEYE_GAW02_TELE_TEMP_DEADBAND"
+        default 50
+
+    config ONEYE_GAW02_TELE_BATT_DEADBAND
+        int "ONEYE_GAW02_TELE_BATT_DEADBAND"
+        default 2
+
+    config ONEYE_GAW02_TELE_SIM
+        bool "ONEYE_GAW02_TELE_SIM"
+        default n
+
+    config ONEYE_GAW02_TELE_ALWAYS_SCAN
+        bool "ONEYE_GAW02_TELE_ALWAYS_SCAN"
+        default y
+
+endmenu
+
+menu "本工程其余开关（FW / LINK）"
+
+    config ONEYE_FW_DEVICE_ID
+        string "ONEYE_FW_DEVICE_ID"
+        default "BEDRAIL-GAW02"
+
+    config ONEYE_FW_PRODUCT_KEY
+        string "ONEYE_FW_PRODUCT_KEY"
+        default "OY-GAW-02"
+
+    config ONEYE_FW_VERSION
+        string "ONEYE_FW_VERSION"
+        default "0.1.0-bedrail-gaw02"
+
+    config ONEYE_FW_STATUS_INTERVAL_S
+        int "ONEYE_FW_STATUS_INTERVAL_S"
+        default 0
+
+    config ONEYE_FW_CLOUD_HOST
+        string "ONEYE_FW_CLOUD_HOST"
+        default "mqtt.oneye.me"
+
+    config ONEYE_FW_CLOUD_PORT
+        int "ONEYE_FW_CLOUD_PORT"
+        default 18886
+
+    config ONEYE_FW_TRANSPORT_TCP
+        bool "ONEYE_FW_TRANSPORT_TCP"
+        default n
+
+    config ONEYE_FW_TRANSPORT_WS
+        bool "ONEYE_FW_TRANSPORT_WS"
+        default n
+
+    config ONEYE_FW_TRANSPORT_TLS
+        bool "ONEYE_FW_TRANSPORT_TLS"
+        default y
+
+    config ONEYE_FW_TRANSPORT_WSS
+        bool "ONEYE_FW_TRANSPORT_WSS"
+        default n
+
+    config ONEYE_FW_TLS_INSECURE
+        bool "ONEYE_FW_TLS_INSECURE"
+        default n
+
+    config ONEYE_FW_ENABLE_BLE_PROV
+        bool "ONEYE_FW_ENABLE_BLE_PROV"
+        default y
+
+    config ONEYE_FW_ONBOARDING_ROLE_ALPHA
+        bool "ONEYE_FW_ONBOARDING_ROLE_ALPHA"
+        default y
+
+    config ONEYE_FW_ONBOARDING_ROLE_BETA
+        bool "ONEYE_FW_ONBOARDING_ROLE_BETA"
+        default n
+
+    config ONEYE_FW_ONBOARDING_ROLE_GAMMA
+        bool "ONEYE_FW_ONBOARDING_ROLE_GAMMA"
+        default n
+
+    config ONEYE_FW_DEV_CRED_REQUIRED
+        bool "ONEYE_FW_DEV_CRED_REQUIRED"
+        default y
+
+    config ONEYE_FW_BLE_PROV_KEY_GATE
+        bool "ONEYE_FW_BLE_PROV_KEY_GATE"
+        default n
+
+    config ONEYE_FW_BLE_PROV_PAIRING_WINDOW_S
+        int "ONEYE_FW_BLE_PROV_PAIRING_WINDOW_S"
+        default 300
+
+    config ONEYE_FW_MQTT_RX_BUF_BYTES
+        int "ONEYE_FW_MQTT_RX_BUF_BYTES"
+        default 2048
+
+    config ONEYE_FW_MQTT_TXQ_BYTES
+        int "ONEYE_FW_MQTT_TXQ_BYTES"
+        default 4096
+
+    config ONEYE_FW_MQTT_SEND_FAIL_LIMIT
+        int "ONEYE_FW_MQTT_SEND_FAIL_LIMIT"
+        default 3
+
+    config ONEYE_FW_MQTT_RETRY_BASE_MS
+        int "ONEYE_FW_MQTT_RETRY_BASE_MS"
+        default 300
+
+    config ONEYE_FW_DIAG_PROV_TRACE
+        bool "ONEYE_FW_DIAG_PROV_TRACE"
+        default n
+
+    config ONEYE_GAW01_BOARD_KEY
+        bool "ONEYE_GAW01_BOARD_KEY"
+        default n
+
+    config ONEYE_LINK_SCAN_ITVL_MS
+        int "ONEYE_LINK_SCAN_ITVL_MS"
+        default 200
+
+    config ONEYE_LINK_SCAN_WINDOW_MS
+        int "ONEYE_LINK_SCAN_WINDOW_MS"
+        default 200
+
+    # =========================================================================
+    # 摄像头局域网预览（SoftAP + MJPEG）—— 本期只做局域网，云端公网取流/云存储不做
+    #
+    # 板级事实（2026-12-08）：ESP32-S3-A7670E-4G V2.0 + OV5640；摄像头走
+    # XCLK39/SIOD15/SIOC16/D7..D0=14..7/VSYNC42/HREF41/PCLK46。
+    # V1 老板（OV2640）必须同时把 PSRAM 改成 QSPI（sdkconfig.defaults.esp32s3），
+    # 否则 33..37 与 Octal PSRAM 冲突；默认按 V2。
+    # =========================================================================
+    config ONEYE_GAW02_CAM_ENABLE
+        bool "启用摄像头局域网预览（SoftAP + MJPEG）"
+        default y
+        help
+          上电后延迟启动 SoftAP 与摄像头；手机连设备热点后访问
+          http://192.168.71.1:81/stream。⛔ 不声明云端 video.live，⛔ 不上行公网。
+
+    config ONEYE_GAW02_CAM_BOARD_V2
+        bool "摄像头板版本 V2（OV5640；2026 年后新板）"
+        default y
+        help
+          V2: XCLK=39 VSYNC=42 HREF=41 PCLK=46（可用 Octal PSRAM）。
+          V1: XCLK=34 VSYNC=36 HREF=35 PCLK=37（必须把 PSRAM 改成 QSPI）。
+
+    config ONEYE_GAW02_CAM_AP_SSID
+        string "SoftAP SSID"
+        default "ONEYE-CAM"
+
+    config ONEYE_GAW02_CAM_AP_PASSWORD
+        string "SoftAP 密码（WPA2，至少 8 位）"
+        default "oneye1234"
+        help
+          ⚠️ 构建期缺省值，仅用于本期局域网联调；量产必须改为一机一密（见方案文档 §6）。
+
+    config ONEYE_GAW02_CAM_AP_CHANNEL
+        int "SoftAP 信道"
+        range 1 13
+        default 6
+
+    config ONEYE_GAW02_CAM_HTTP_PORT
+        int "HTTP 端口"
+        default 81
+
+    config ONEYE_GAW02_CAM_START_DELAY_MS
+        int "启动延迟（毫秒）"
+        default 8000
+        help
+          让 4G/BLE/云链路先收敛；AP 晚一点起，避免抢内部 RAM 与射频。
+
+    config ONEYE_GAW02_CAM_XCLK_MHZ
+        int "摄像头 XCLK（MHz）"
+        range 10 40
+        default 20
+
+    config ONEYE_GAW02_CAM_JPEG_QUALITY
+        int "JPEG quality（0..63，越小越清晰）"
+        range 0 63
+        default 12
+
+    config ONEYE_GAW02_CAM_FORCE_RGB565
+        bool "RGB565 + 软件 JPEG（默认；OV5640 JPEG 直出不稳时用）"
+        default y
+
+    choice ONEYE_GAW02_CAM_FRAMESIZE
+        prompt "预览分辨率"
+        default ONEYE_GAW02_CAM_FRAMESIZE_QVGA
+        config ONEYE_GAW02_CAM_FRAMESIZE_QQVGA
+            bool "QQVGA 160x120（最稳）"
+        config ONEYE_GAW02_CAM_FRAMESIZE_QVGA
+            bool "QVGA 320x240（推荐）"
+        config ONEYE_GAW02_CAM_FRAMESIZE_VGA
+            bool "VGA 640x480（带宽/内存更高）"
+    endchoice
+
+endmenu

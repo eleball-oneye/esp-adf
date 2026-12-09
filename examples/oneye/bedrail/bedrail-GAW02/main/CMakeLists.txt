@@ -26,6 +26,8 @@ idf_component_register(
          "ble_sig_material.c"
          "sntp_boot.c"
          "camera_lan.c"
+         "preview_mode.c"
+         "preview_wake.c"
     INCLUDE_DIRS "."
     REQUIRES oneye-link-sdk
              oneye-dev-sdk

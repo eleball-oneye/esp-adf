@@ -87,6 +87,8 @@ static esp_err_t boot_nvs_init(void)
 #include "gw_child.h"
 #include "gw_adv.h"             /* 子设备广播接收 + sub.* 上报 */
 #include "camera_lan.h"         /* GAW02：摄像头局域网预览（SoftAP + MJPEG；本期不上云） */
+#include "preview_mode.h"
+#include "preview_wake.h"
 
 /* ============================================================================
  * 0b. 本地状态快照（GAW01 供板载屏 UI 用；GAW02 无屏，保留作日志/后续 LED 判据）
@@ -914,6 +916,7 @@ static void cloud_start_task(void *arg)
      * ★ BLE 双角色**移交**：此时 NimBLE 已被 deinit（on_uplink_work 里做的），
      *   这里让 oneye-link-sdk **重新起 NimBLE 作中心**。⛔ 顺序不可换。
      * ======================================================================== */
+    if (!preview_mode_get()) {
     res_report("pre-link-init（NimBLE central 申请内部 RAM 前）");
     s_cloud_reserve = heap_caps_malloc(CLOUD_RESERVE_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (s_cloud_reserve != NULL) {
@@ -982,6 +985,7 @@ static void cloud_start_task(void *arg)
 
             /* event 库：**必须先于 link_start**（largest 更大才装得下），
              * 但**必须晚于 link_init**（它先起会把连续块吃到 7.6 KB ⇒ link_start 失败）。 */
+#if 0   /* 2026-12-09 预览唤醒优先：event 库占 ~15 KB，先把 BLE 扫描拉起来 */
             {
                 oneye_dev_event_config_t ev_cfg;
                 oneye_dev_sdk_err_t erc;
@@ -1008,10 +1012,12 @@ static void cloud_start_task(void *arg)
                 }
                 res_report("event-init（link_start 之前）");
             }
+#endif
 
             res_report("pre-link-start");
             if (oneye_link_start() != ONEYE_LINK_OK) {
-                ESP_LOGE(TAG, "oneye_link_start 失败 ⇒ 不扫描子设备");
+                ESP_LOGE(TAG, "oneye_link_start 失败 ⇒ 起轻量唤醒扫描（只收 7F 01 01）");
+                preview_wake_start();
             } else {
                 ESP_LOGI(TAG, "★ 子设备接入已启动（扫描 %d/%d ms、最多 5 链路）",
                          (int)CONFIG_ONEYE_LINK_SCAN_ITVL_MS, (int)CONFIG_ONEYE_LINK_SCAN_WINDOW_MS);
@@ -1023,6 +1029,9 @@ static void cloud_start_task(void *arg)
                 ESP_LOGE(TAG, "子设备任务未起 ⇒ child.pair 与 sub.* 都不可用");
             }
         }
+    }
+    } else {
+        ESP_LOGW(TAG, "预览模式：跳过 BLE central / 子设备链路，保留 4G+云");
     }
 
     if (xTaskCreate(stats_task, "gw_stats", GW_STATS_TASK_STACK, NULL, GW_STATS_TASK_PRIO,
@@ -1255,8 +1264,8 @@ static void gw_net_boot(void)
     const bool want_ble = force_prov;
 #endif
 
-    ESP_LOGI(TAG, "[boot] force_prov=%d / prov_on_boot=%d ⇒ BLE 配网通道：%s",
-             (int)force_prov, (int)CONFIG_ONEYE_GAW02_PROV_ON_BOOT,
+    ESP_LOGI(TAG, "[boot] force_prov=%d ⇒ BLE 配网通道：%s",
+             (int)force_prov,
              want_ble ? "开启" : "跳过（长按 BOOT 可重启进入）");
 
     /* ① 4G 起链（异步；拿到 IP 时走 on_uplink_ready） */
@@ -1607,9 +1616,11 @@ void app_main(void)
     /* ⑧ 4G 起链 + 可选 BLE 配网通道 */
     gw_net_boot();
 
-    /* ⑨ 摄像头局域网预览（SoftAP + MJPEG）：延迟任务，不阻塞上云；失败只影响预览面。
-     *    ⛔ 不声明云端 video.live、⛔ 不新增影子键；公网取流/云存储本期不做。 */
-    (void)camera_lan_start();
+    /* ⑨ 摄像头局域网预览只由 preview 模式启动；常态不建 AP。 */
+    if (preview_mode_get()) {
+        ESP_LOGW(TAG, "★ 预览模式：启动 AP + camera，同时保持 4G/云在线");
+        (void)camera_lan_start();
+    }
 
 #if CONFIG_ONEYE_GAW02_BENCH_NO_CREDS_LINK
     /* ⑨ 台面模式（仅调试构建）：与上行无关地起 BLE 扫描，用于验证子设备广播→播报 */

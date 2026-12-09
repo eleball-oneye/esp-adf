@@ -209,6 +209,15 @@ menu "本工程其余开关（FW / LINK）"
         int "ONEYE_FW_STATUS_INTERVAL_S"
         default 0
 
+    config ONEYE_GAW02_LINK_GATT
+        bool "启用子设备 GATT 链路（关闭=只收广播）"
+        default y
+        help
+            开启：扫描广播后 ble_gap_connect，做 GATT 服务/特征发现与 notify 订阅（既有行为）。
+            关闭：只扫描/解析广播，不建立任何 BLE 连接；适用于只消费广播的场景。
+            关闭后可把 CONFIG_BT_CTRL_BLE_MAX_ACT / CONFIG_BT_NIMBLE_MAX_CONNECTIONS
+            降到 1，以回收 BLE controller/host 的内部 RAM。
+
     config ONEYE_FW_CLOUD_HOST
         string "ONEYE_FW_CLOUD_HOST"
         default "mqtt.oneye.me"

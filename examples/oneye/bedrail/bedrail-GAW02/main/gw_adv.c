@@ -25,6 +25,7 @@
  *       "tlv":"0101...","online":true,"hb":false}, ...]}
  */
 #include "gw_adv.h"
+#include "preview_mode.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -205,6 +206,17 @@ static void on_adv_v5(const char *addr, const oneye_link_adv_v5_t *v5,
     (void)ctx;
     if (addr == NULL || v5 == NULL || mfg == NULL || mfg_len <= 2u) {
         return;
+    }
+
+    /* App 预览唤醒：V5 控制 TLV `7F 01 01` → 置 preview 模式并重启。
+     * ⛔ 不在 BLE host 回调里拆链路/起 AP，只做一次性 NVS 标志 + 重启。 */
+    for (uint16_t i = 0; i + 2u < mfg_len; ++i) {
+        if (mfg[i] == 0x7Fu && mfg[i + 1] == 0x01u && mfg[i + 2] == 0x01u) {
+            ESP_LOGW(TAG, "收到 App 预览请求 ⇒ 重启进 AP 预览模式");
+            preview_mode_set(true);
+            vTaskDelay(pdMS_TO_TICKS(200));
+            esp_restart();
+        }
     }
 
     gw_tele_dev_t *d = dev_get(addr);

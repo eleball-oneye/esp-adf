@@ -108,6 +108,14 @@ static int              s_pid = -1;
 static int              s_width;
 static int              s_height;
 
+/* 0=QVGA 流畅, 1=VGA 高清；只允许 /stream?profile= 改它。 */
+static volatile int     s_profile;
+static volatile bool    s_cam_busy;
+static portMUX_TYPE     s_cam_lock = portMUX_INITIALIZER_UNLOCKED;
+static framesize_t      s_frame_size = CAM_FRAME_SIZE;
+static uint8_t          s_xclk_mhz = CONFIG_ONEYE_GAW02_CAM_XCLK_MHZ;
+static uint8_t          s_fb_count = 2;
+
 static const char *cam_pid_name(int pid)
 {
     switch (pid) {
@@ -232,13 +240,13 @@ static esp_err_t cam_init_once(pixformat_t fmt)
     c.pin_vsync = CAM_PIN_VSYNC;
     c.pin_href = CAM_PIN_HREF;
     c.pin_pclk = CAM_PIN_PCLK;
-    c.xclk_freq_hz = CONFIG_ONEYE_GAW02_CAM_XCLK_MHZ * 1000000;
+    c.xclk_freq_hz = s_xclk_mhz * 1000000;
     c.ledc_timer = LEDC_TIMER_0;
     c.ledc_channel = LEDC_CHANNEL_0;
     c.pixel_format = fmt;
-    c.frame_size = CAM_FRAME_SIZE;
+    c.frame_size = s_frame_size;
     c.jpeg_quality = CONFIG_ONEYE_GAW02_CAM_JPEG_QUALITY;
-    c.fb_count = 2;
+    c.fb_count = s_fb_count;
     c.fb_location = CAMERA_FB_IN_PSRAM;
     c.grab_mode = CAMERA_GRAB_LATEST;
 
@@ -272,10 +280,10 @@ static esp_err_t cam_init_once(pixformat_t fmt)
     }
 
     s_jpeg = (fmt == PIXFORMAT_JPEG);
-    s_width = (CAM_FRAME_SIZE == FRAMESIZE_VGA) ? 640 :
-              (CAM_FRAME_SIZE == FRAMESIZE_QQVGA) ? 160 : 320;
-    s_height = (CAM_FRAME_SIZE == FRAMESIZE_VGA) ? 480 :
-               (CAM_FRAME_SIZE == FRAMESIZE_QQVGA) ? 120 : 240;
+    s_width = (s_frame_size == FRAMESIZE_VGA) ? 640 :
+              (s_frame_size == FRAMESIZE_QQVGA) ? 160 : 320;
+    s_height = (s_frame_size == FRAMESIZE_VGA) ? 480 :
+               (s_frame_size == FRAMESIZE_QQVGA) ? 120 : 240;
 
     /* 暖机 + 验证真能出帧：OV5640 的 JPEG 直出在本板可能不成立（korvo2 有 NO-SOI 前科），
      * 因此这里允许失败后由调用方回退 RGB565。 */
@@ -395,8 +403,52 @@ static esp_err_t h_snapshot(httpd_req_t *req)
     return rc;
 }
 
+static void camera_apply_quality(int p)
+{
+    portENTER_CRITICAL(&s_cam_lock);
+    if (s_cam_busy) {
+        portEXIT_CRITICAL(&s_cam_lock);
+        return;
+    }
+    s_cam_busy = true;
+    portEXIT_CRITICAL(&s_cam_lock);
+
+    s_profile = p;
+    if (p == 1) {
+        s_frame_size = FRAMESIZE_VGA;
+        s_xclk_mhz = 15;
+        s_fb_count = 1;
+    } else {
+        s_frame_size = FRAMESIZE_QVGA;
+        s_xclk_mhz = 20;
+        s_fb_count = 2;
+    }
+    if (s_cam_ready) {
+        (void)esp_camera_deinit();
+        s_cam_ready = false;
+    }
+    if (s_client_connected) {
+        (void)cam_start();
+    }
+    portENTER_CRITICAL(&s_cam_lock);
+    s_cam_busy = false;
+    portEXIT_CRITICAL(&s_cam_lock);
+    ESP_LOGW(TAG, "quality switch profile=%d xclk=%u fb=%u", p,
+             (unsigned)s_xclk_mhz, (unsigned)s_fb_count);
+}
+
 static esp_err_t h_stream(httpd_req_t *req)
 {
+    char q[32] = { 0 };
+    size_t qlen = httpd_req_get_url_query_len(req) + 1u;
+    if (qlen > 1u && qlen <= sizeof(q)) {
+        (void)httpd_req_get_url_query_str(req, q, qlen);
+        int p = (strstr(q, "profile=vga") != NULL) ? 1 : 0;
+        if (p != s_profile) {
+            camera_apply_quality(p);
+            vTaskDelay(pdMS_TO_TICKS(200));
+        }
+    }
     if (!s_cam_ready) {
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "camera not ready");
     }
@@ -556,10 +608,7 @@ static void camera_ctl_task(void *arg)
         }
         /* ⛔ 55 s 前不起摄像头：BLE central + cloud-start 还在初始化，此时起相机会把
          * 内部 RAM 抢光（真机 2026-12-08 已验证）。55 s 后 cloud 已 UP，再按需起。 */
-        if (esp_timer_get_time() < 55LL * 1000 * 1000) {
-            s_client_connected = false;
-        }
-        if (s_client_connected && !s_cam_ready && s_ap_ready) {
+        if (s_client_connected && !s_cam_ready && s_ap_ready && !s_cam_busy) {
             camera_start();
         } else if (!s_client_connected && s_cam_ready) {
             camera_stop();

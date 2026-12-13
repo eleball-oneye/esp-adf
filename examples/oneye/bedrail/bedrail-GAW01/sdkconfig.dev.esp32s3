@@ -5,10 +5,13 @@
 #       （生产仍是 mqtt.oneye.me:18886 + 严格证书校验）。
 #
 # 背景（实测，2026-12-02）：
-#   · dev 设备面 = dev.oneye.me:18886（8.136.141.88 上的 oneye-emqx-dev，mTLS）。
+#   · dev 设备面公网入口 = **dev-mqtt.oneye.me:18886**（8.136.141.88 上的
+#     oneye-mqtt-front → oneye-emqx-dev，mTLS）。
+#     不再使用 dev.oneye.me / iot.oneye.me：iot.oneye.me:18886 已在同一台机上
+#     被 SNI 前置拒绝（2026-12-02 起，iot 不再落到 dev broker）。
 #   · 该 broker 的服务端证书 SAN 只有 mqtt.oneye.me / localhost / 127.0.0.1 /
-#     175.178.190.187，**不含 dev.oneye.me**；签发它的 oneye-iot-device-ca
-#     私钥不在本机（全盘与仓库均无）⇒ 无法就地重签一张带 dev.oneye.me 的服务端证书。
+#     175.178.190.187，**不含 dev-mqtt.oneye.me**；签发它的 oneye-iot-device-ca
+#     私钥不在本机（全盘与仓库均无）⇒ 无法就地重签一张带 dev-mqtt.oneye.me 的服务端证书。
 #   · 固件侧 mbedtls 客户端开启 verify_peer 时会做主机名校验 ⇒ 必须临时关校验，
 #     否则 `connect failed`（此前 iot.oneye.me 的 rc=-6 同源）。
 #   · 设备身份仍来自 creds 分区（一机一密 + CA），mTLS 客户端证书照常出示；
@@ -23,6 +26,6 @@
 #     build
 #   然后：idf.py -B build-s3zero-dev -p COM9 flash
 # =============================================================================
-CONFIG_ONEYE_FW_CLOUD_HOST="dev.oneye.me"
+CONFIG_ONEYE_FW_CLOUD_HOST="dev-mqtt.oneye.me"
 CONFIG_ONEYE_FW_CLOUD_PORT=18886
 CONFIG_ONEYE_FW_TLS_INSECURE=y

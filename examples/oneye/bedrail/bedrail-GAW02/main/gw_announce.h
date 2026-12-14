@@ -45,6 +45,9 @@ void gw_announce_selftest(void);
 /** 直接播一次（诊断/后续云端 command 复用）；返回 0 = 成功。 */
 int gw_announce_play(const char *why);
 
+/** 同 [gw_announce_play]，但**念给定文本**（`text` 空 ⇒ 回退编译期默认）。 */
+int gw_announce_play_text(const char *why, const char *text);
+
 /**
  * 🔴 **2026-12-07〔云端联动命令批〕**：**云端命令触发的一次播报**（非阻塞，只入队）。
  *
@@ -55,6 +58,19 @@ int gw_announce_play(const char *why);
  * @return 0 = 已入队；<0 = 播报任务未起/队列满
  */
 int gw_announce_request(const char *why);
+
+/**
+ * 🔴 **2026-12-14〔TTS 自定义文本批〕**：云端命令自带文本的一次播报（非阻塞，只入队）。
+ *
+ * <p>为什么加：`announce` 服务的 `params.text` 是**用户在 App 里填的**（≤64 字），
+ * 固件不能只念编译期常量 `CONFIG_ONEYE_GAW02_ANNOUNCE_TEXT` —— 那样"自定义文本"就是假的。
+ * 本函数把文本随队列一起交给播报任务，由 TTS（`AT+CTTS`，UCS2 十六进制）念出来。
+ *
+ * @param why  触发来源（只进日志）
+ * @param text UTF-8 文本；NULL/空串 ⇒ 回退到 `CONFIG_ONEYE_GAW02_ANNOUNCE_TEXT`
+ * @return 0 = 已入队；<0 = 播报任务未起/队列满
+ */
+int gw_announce_request_text(const char *why, const char *text);
 
 /**
  * 台面自检（`CONFIG_ONEYE_GAW02_ANNOUNCE_BENCH_TEST=y` 时由 app_main 调）：

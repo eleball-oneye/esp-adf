@@ -2620,7 +2620,11 @@ void gw_child_on_command(const void *payload, size_t len)
             json_str(params, "dedupKey", dedup, sizeof(dedup));
             if (cmd_dedup_seen(dedup)) {
                 ESP_LOGW(TAG, "[cmd] announce 重复投递（dedupKey 已见）⇒ 忽略，仅回执");
-            } else if (gw_announce_request("cloud-command") != 0) {
+            } else if (gw_announce_request_text(
+                           "cloud-command",
+                           (cJSON_IsString(p_text) && p_text->valuestring != NULL)
+                               ? p_text->valuestring
+                               : NULL) != 0) {
                 ESP_LOGW(TAG, "[cmd] announce 入队失败（播报任务未起/队列满）");
             }
             if (cmd.id[0] != '\0') {

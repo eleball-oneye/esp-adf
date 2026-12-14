@@ -75,9 +75,18 @@
 
 #define ANNOUNCE_NODES      8      /* 与 gw_adv 的 TELE_MAX_DEV 同量级 */
 #define ANNOUNCE_Q_DEPTH    4
-#define ANNOUNCE_TASK_STACK 4096
+#define ANNOUNCE_TASK_STACK 6144   /* TTS 的 UCS2 十六进制串缓冲变大（云端文本最多 768 B） */
 #define ANNOUNCE_TASK_PRIO  4
 #define ANNOUNCE_WIN_MS     40000  /* 一次 AT 窗口的等待上限（含挂起 PPP + 重拨） */
+
+/**
+ * 播报文本上限（UTF-8 字节）。
+ *
+ * <p>与 App 侧的文案限制对齐：`播报内容（≤64 字）` ⇒ 最多 64 个汉字 = 192 B。
+ * TTS 的 UCS2 十六进制串是它的 4 倍（每个 UTF-16 码元 4 个 hex 字符），
+ * 所以 `utf8_to_ucs2_hex` 的缓冲也按 `ANNOUNCE_TEXT_MAX * 4 + 1` 给。
+ */
+#define ANNOUNCE_TEXT_MAX   192
 
 static const char *TAG = "announce";
 
@@ -92,6 +101,13 @@ typedef struct {
     char    node[18];
     int     hall;            /* 触发时的目标值（固定 0） */
     int64_t ms;
+    /**
+     * 🔴 2026-12-14〔TTS 自定义文本批〕：**云端命令带来的文本**（UTF-8，空 = 用编译期默认）。
+     *
+     * 上限按 App 文案（≤64 字）取 192 B：64 个汉字 = 192 B，正好放下；
+     * ⛔ 不放堆、⛔ 不放指针 —— 队列项被复制进队列，指针会指向已回收的 MQTT 载荷。
+     */
+    char    text[ANNOUNCE_TEXT_MAX];
 } fire_ev_t;
 
 static hall_slot_t s_slots[ANNOUNCE_NODES];
@@ -202,17 +218,28 @@ static int utf8_to_ucs2_hex(const char *utf8, char *out, size_t cap)
     return 0;
 }
 
+/** 一次播报请求：`text` 非空 = 念云端文本，空 = 念编译期默认文案。 */
+typedef struct {
+    const char *why;
+    const char *text;
+} play_req_t;
+
 static int play_at_fn(void *arg)
 {
-    const char *why = (const char *)arg;
-    char cmd[192];
-    char hex[128];
+    const play_req_t *req = (const play_req_t *)arg;
+    const char *why = (req != NULL && req->why != NULL) ? req->why : "?";
+    /* 🔴 云端给了文本就念云端的；没给才回退编译期默认（⛔ 不是反过来） */
+    const char *text = (req != NULL && req->text != NULL && req->text[0] != '\0')
+                           ? req->text
+                           : CONFIG_ONEYE_GAW02_ANNOUNCE_TEXT;
+    char cmd[ANNOUNCE_TEXT_MAX * 4 + 32];
+    char hex[ANNOUNCE_TEXT_MAX * 4 + 1];
     char resp[384];
 
     ESP_LOGW(TAG, "▶ 播报开始（%s），AT 会话已独占，PPP 已挂起", why);
 
 #if GW_ANN_MODE == 1 || GW_ANN_MODE == 3
-    if (utf8_to_ucs2_hex(CONFIG_ONEYE_GAW02_ANNOUNCE_TEXT, hex, sizeof(hex)) != 0) {
+    if (utf8_to_ucs2_hex(text, hex, sizeof(hex)) != 0) {
         ESP_LOGE(TAG, "播报文本无法编码成 UCS2（非法 UTF-8？）");
     } else {
         resp[0] = '\0';
@@ -222,7 +249,7 @@ static int play_at_fn(void *arg)
         (void)snprintf(cmd, sizeof(cmd), "AT+CTTS=1,\"%s\"", hex);
         resp[0] = '\0';
         int rc_tts = net_4g_at(cmd, resp, sizeof(resp), 8000);
-        ESP_LOGI(TAG, "TTS(\"%s\" → %s) ⇒ rc=%d 响应=%s", CONFIG_ONEYE_GAW02_ANNOUNCE_TEXT, hex,
+        ESP_LOGI(TAG, "TTS(\"%s\" → %s) ⇒ rc=%d 响应=%s", text, hex,
                  rc_tts, (resp[0] != '\0') ? resp : "(空)");
 
         if (rc_tts == 0) {
@@ -256,10 +283,20 @@ static int play_at_fn(void *arg)
 
 int gw_announce_play(const char *why)
 {
+    return gw_announce_play_text(why, NULL);
+}
+
+int gw_announce_play_text(const char *why, const char *text)
+{
 #if CONFIG_ONEYE_GAW02_ANNOUNCE_ENABLE && GW_ANN_MODE == 4
     /* 🔴 2026-12-07〔播报抢链路批〕：本地 I2S 播报 —— **不申请 AT 窗口、不动 PPP**。
-     * 这条路径永远不会让 4G 数据面断链（对比模式 1/2/3 都要 `+++` 退命令态）。 */
+     * 这条路径永远不会让 4G 数据面断链（对比模式 1/2/3 都要 `+++` 退命令态）。
+     * ⚠️ 本地 PCM 是**固定那一句**：自定义文本只有模组 TTS 路径（模式 1/3）支持，
+     *    模式 4 下给了 text 也念不出来 ⇒ 这里直接告知，不静默忽略。 */
     ESP_LOGW(TAG, "▶ 播报开始（%s），本地 I2S（⛔ 不占 AT、不断链）", why);
+    if (text != NULL && text[0] != '\0') {
+        ESP_LOGW(TAG, "⚠️ 本地 PCM 只支持固定文案，本次忽略云端文本「%s」", text);
+    }
     if (!gw_announce_local_ready()) {
         s_play_fail++;
         ESP_LOGE(TAG, "✗ 本地播报不可用（I2S 未初始化/引脚被占）⇒ 本次不播");
@@ -272,7 +309,8 @@ int gw_announce_play(const char *why)
     }
     return rc;
 #elif CONFIG_ONEYE_GAW02_ANNOUNCE_ENABLE
-    esp_err_t rc = net_4g_at_window(play_at_fn, (void *)why, ANNOUNCE_WIN_MS);
+    play_req_t req = { .why = why, .text = text };
+    esp_err_t rc = net_4g_at_window(play_at_fn, &req, ANNOUNCE_WIN_MS);
     if (rc != ESP_OK) {
         s_play_fail++;
         ESP_LOGE(TAG, "✗ 播报失败（%s）⇒ AT 窗口不可用或模组不支持该命令（见上一条原始响应）",
@@ -282,6 +320,7 @@ int gw_announce_play(const char *why)
     return 0;
 #else
     (void)why;
+    (void)text;
     ESP_LOGW(TAG, "播报功能已关闭（CONFIG_ONEYE_GAW02_ANNOUNCE_ENABLE=n）");
     return -1;
 #endif
@@ -296,6 +335,11 @@ int gw_announce_play(const char *why)
  */
 int gw_announce_request(const char *why)
 {
+    return gw_announce_request_text(why, NULL);
+}
+
+int gw_announce_request_text(const char *why, const char *text)
+{
 #if CONFIG_ONEYE_GAW02_ANNOUNCE_ENABLE
     fire_ev_t ev;
 
@@ -307,15 +351,21 @@ int gw_announce_request(const char *why)
     (void)snprintf(ev.node, sizeof(ev.node), "%s", "cloud");
     ev.hall = 0;
     ev.ms = (int64_t)(esp_timer_get_time() / 1000);
+    /* 文本随队列复制：MQTT 载荷在回调返回后就被释放，⛔ 不能只存指针 */
+    if (text != NULL && text[0] != '\0') {
+        (void)snprintf(ev.text, sizeof(ev.text), "%s", text);
+    }
     if (xQueueSend(s_q, &ev, 0) != pdTRUE) {
         s_dropped++;
         ESP_LOGW(TAG, "云端命令播报：队列满 ⇒ 丢弃（累计 %u）", (unsigned)s_dropped);
         return -1;
     }
-    ESP_LOGI(TAG, "云端命令触发播报已入队（%s）", why ? why : "?");
+    ESP_LOGI(TAG, "云端命令触发播报已入队（%s）文本=「%s」", why ? why : "?",
+             (ev.text[0] != '\0') ? ev.text : CONFIG_ONEYE_GAW02_ANNOUNCE_TEXT);
     return 0;
 #else
     (void)why;
+    (void)text;
     return -1;
 #endif
 }
@@ -329,9 +379,13 @@ static void announce_task(void *arg)
         if (xQueueReceive(s_q, &ev, portMAX_DELAY) != pdTRUE) {
             continue;
         }
-        ESP_LOGW(TAG, "★ 子设备 %s 霍尔 1→0（围栏被解锁）⇒ 播报「%s」", ev.node,
-                 CONFIG_ONEYE_GAW02_ANNOUNCE_TEXT);
-        (void)gw_announce_play(ev.node);
+        const char *text = (ev.text[0] != '\0') ? ev.text : CONFIG_ONEYE_GAW02_ANNOUNCE_TEXT;
+        if (strcmp(ev.node, "cloud") == 0) {
+            ESP_LOGW(TAG, "★ 云端命令 ⇒ 播报「%s」（TTS）", text);
+        } else {
+            ESP_LOGW(TAG, "★ 子设备 %s 霍尔 1→0（围栏被解锁）⇒ 播报「%s」", ev.node, text);
+        }
+        (void)gw_announce_play_text(ev.node, ev.text);
     }
 }
 
@@ -441,7 +495,9 @@ static void bench_task(void *arg)
     vTaskDelay(pdMS_TO_TICKS(15000));
     ESP_LOGW(TAG, "=== 台面自检（BENCH_TEST）：问能力 + 真播一次 ===");
     (void)gw_announce_selftest();
-    (void)gw_announce_play("bench-test");
+    /* 🔴 台面自检念**自定义文本**（不是 Kconfig 默认）——这正是云端 `announce.params.text`
+     * 走的那条路径：text → play_at_fn → AT+CTTS(UCS2)。念对了就说明"自定义文本"是真的。 */
+    (void)gw_announce_play_text("bench-test", "床护栏已解锁请及时查看");
     vTaskDelete(NULL);
 }
 

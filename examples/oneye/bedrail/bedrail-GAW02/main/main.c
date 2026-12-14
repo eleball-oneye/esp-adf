@@ -1031,7 +1031,16 @@ static void cloud_start_task(void *arg)
         }
     }
     } else {
-        ESP_LOGW(TAG, "预览模式：跳过 BLE central / 子设备链路，保留 4G+云");
+        ESP_LOGW(TAG, "预览模式：跳过 BLE central / 子设备扫描，但**命令面照起**");
+        /* 🔴 2026-12-14〔TTS 播报服务批〕：预览模式原来把 `gw_child_report_start()` 一起跳过了，
+         * 于是 `s_cmd_q == NULL` ⇒ 云端 `announce` 命令到设备后只会打
+         * 「命令队列未就绪 ⇒ 本次下发丢弃」（真机实测 2026-12-14 11:44）。
+         * 命令面（队列 + 工作任务的 MQTT 回调投递口）必须**与 BLE 扫描无关**地起来，
+         * 否则"预览模式"下的播报/child.pair 全部静默失效。
+         * ⚠️ 这里只起命令面；子设备扫描仍由 link_start 决定（本分支没起 ⇒ 回调注册失败只 WARN）。 */
+        if (!gw_child_report_start()) {
+            ESP_LOGE(TAG, "命令面未起 ⇒ 云端命令（announce/child.pair）收不到");
+        }
     }
 
     if (xTaskCreate(stats_task, "gw_stats", GW_STATS_TASK_STACK, NULL, GW_STATS_TASK_PRIO,

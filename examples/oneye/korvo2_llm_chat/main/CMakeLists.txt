@@ -6,7 +6,7 @@ idf_component_register(SRCS "main.c"
                             "lan_link.c"
                             "panel_min.c"
                        INCLUDE_DIRS "."
-                       REQUIRES oneye-dev-sdk
+                       REQUIRES oneye_dev_sdk
                                 esp_http_client
                                 audio_board
                                 audio_hal

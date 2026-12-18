@@ -164,8 +164,8 @@ fi
 if [ -z "$SDK_DIR" ]; then
     if [ -f "$SCRIPT_DIR/include/oneye_dev_base.h" ]; then
         SDK_DIR="$SCRIPT_DIR"
-    elif [ -f "$SCRIPT_DIR/components/oneye-dev-sdk/include/oneye_dev_base.h" ]; then
-        SDK_DIR="$SCRIPT_DIR/components/oneye-dev-sdk"
+    elif [ -f "$SCRIPT_DIR/../oneye_dev_sdk/include/oneye_dev_base.h" ]; then
+        SDK_DIR="$SCRIPT_DIR/../oneye_dev_sdk"
     elif [ -f "$SCRIPT_DIR/../include/oneye_dev_base.h" ]; then
         SDK_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
     else
@@ -176,7 +176,7 @@ fi
 [ -d "$SDK_DIR/src/internal" ] || { err "SDK 缺少 src/internal/"; exit 2; }
 
 if [ -z "$OUT_ROOT" ]; then
-    if [ -f "$SCRIPT_DIR/components/oneye-dev-sdk/include/oneye_dev_base.h" ]; then
+    if [ -f "$SCRIPT_DIR/../oneye_dev_sdk/include/oneye_dev_base.h" ]; then
         OUT_ROOT="$SCRIPT_DIR/output"
     else
         OUT_ROOT="$PWD/output"
@@ -229,7 +229,7 @@ LINK_SRCS=(
 BLE_SRCS=(
     "$SDK_DIR/src/oneye_dev_ble.c"
     # 2026-10-07：广播厂商自定义字段（AD 0xFF）的线格式编解码。**必须与组件侧
-    # `components/oneye-dev-sdk/CMakeLists.txt` 的 `ONEYE_LIB_BLE_SRCS` 同步**：
+    # `../oneye_dev_sdk/CMakeLists.txt` 的 `ONEYE_LIB_BLE_SRCS` 同步**：
     # 本列表同时驱动 ① 归档编译 ② `sdk_src_hash()`（哨兵口径 = 两端取同一文件集合）。
     # 漏在这里的实测后果（本批踩到）：归档里只有 `U oneye_dev_ble_adv_mfg_encode`（引用、无定义）
     # 且 `src_sha256` 与组件侧不一致 ⇒ 组件侧哨兵直接 FATAL_ERROR（预编译库与源码不同源）。
@@ -691,7 +691,7 @@ EOF
 #   通配 `components/*/include` 把**别的芯片**的 soc 头（esp32c2）抢先命中。
 # 采用的做法：让 IDF 自己配置一个一次性探针工程（不编译，只 configure），
 #   从它产出的 compile_commands.json 汇总 -I/-D/-std/-m*，按工具链缓存复用。
-#   探针组件的 REQUIRES 与 components/oneye-dev-sdk/CMakeLists.txt 的 ESP 组件模式一致，
+#   探针组件的 REQUIRES 与 ../oneye_dev_sdk/CMakeLists.txt 的 ESP 组件模式一致，
 #   因此拿到的 include 集合就是 SDK 在真实消费工程里的待遇（含 sdkconfig.h 所在目录）。
 #
 # ⚠️ 已修复的真实缺陷（2026-09-17，勿再漏项）：本清单此前缺 `bt esp_wifi`，于是探针的
@@ -736,7 +736,7 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(oneye_idf_flagprobe)
 PROBE_EOF
     cat > "$probe/main/CMakeLists.txt" <<PROBE_EOF
-# 探针组件的 REQUIRES 必须与 components/oneye-dev-sdk/CMakeLists.txt（ESP 组件模式）一致，
+# 探针组件的 REQUIRES 必须与 ../oneye_dev_sdk/CMakeLists.txt（ESP 组件模式）一致，
 # 这样 IDF 给出的 include/宏 就是 SDK 源码在真实工程里的那一套。
 idf_component_register(SRCS "probe.c" INCLUDE_DIRS "."
                        PRIV_REQUIRES $IDF_PROBE_REQUIRES)
@@ -1465,7 +1465,7 @@ REPORT="$OUT_ROOT/BUILD-REPORT.md"
         echo "> **不代表本次结果**；对应目录已写 \`STALE.md\`（SDK 侧 \`lib/<tcid>/STALE.md\` 同）。"
     fi
     echo
-    echo "## 依赖打包（声明见 components/oneye-dev-sdk/deps/）"
+    echo "## 依赖打包（声明见 ../oneye_dev_sdk/deps/）"
     echo
     echo "| 工具链目录 | 依赖（名字:状态:版本） |"
     echo "| --- | --- |"

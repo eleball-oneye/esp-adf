@@ -9,7 +9,7 @@
 #                     wifi_prov_ble.c 鐨勯厤瀵?涓婃姤璺緞瑕侀摼鎺ュ畠锛?#   ble_sig_material.c 涔欐。 prov.pair.ok.sig 鐨勬潗鏂欐敞鍏ョ偣锛堢敳鍨嬩笉浜?sig锛屼繚鐣欎互渚跨紪璇戞湡涓€鑷达級
 #   sntp_boot.c       鍚姩鏈熸巿鏃讹紙涓ユ牸 TLS 闇€"鍏堟湁閽熷啀寤洪摼"锛?#
 # 鉀?涓嶅姞 EMBED_TXTFILES 璇佷功锛氱敳鍨嬬敤 creds 鍒嗗尯閲岀殑涓€鏈轰竴瀵嗘潗鏂欙紝**涓嶅唴宓?*浠讳綍璇佷功銆?#
-# REQUIRES 鍙ｅ緞 = 涓?devkitc_oneye 鐩稿悓鐨勯浂闊抽闆嗗悎 + oneye-link-sdk锛圔LE 涓績渚э級銆?#   鉀?涓嶅惈 audio_board / audio_hal / esp_peripherals / esp-sr锛氭湰宸ョ▼闆堕煶棰戜緷璧栥€?# =============================================================================
+# REQUIRES 鍙ｅ緞 = 涓?devkitc_oneye 鐩稿悓鐨勯浂闊抽闆嗗悎 + oneye_link_sdk锛圔LE 涓績渚э級銆?#   鉀?涓嶅惈 audio_board / audio_hal / esp_peripherals / esp-sr锛氭湰宸ョ▼闆堕煶棰戜緷璧栥€?# =============================================================================
 idf_component_register(
     SRCS "main.c"
          "t31_sim.c"
@@ -26,8 +26,8 @@ idf_component_register(
          "hall_drv.c"
          "buzzer_drv.c"
     INCLUDE_DIRS "."
-    REQUIRES oneye-link-sdk
-             oneye-dev-sdk
+    REQUIRES oneye_link_sdk
+             oneye_dev_sdk
              esp_wifi
              esp_netif
              esp_event

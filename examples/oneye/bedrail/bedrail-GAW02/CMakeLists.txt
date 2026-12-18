@@ -7,8 +7,8 @@
 #     · 其余（BLE 中心接子设备 / child.pair / sub.* 上报 / 影子 / creds 分区）**复用 GAW01**。
 #
 # 两个组件（**按路径**挂，不是注册表组件；本工程 `managed_components/` 恒为空）：
-#   · oneye-link-sdk  —— BLE 中心接入（网关用）
-#   · oneye-dev-sdk   —— 云链路 / 影子 / creds 分区
+#   · oneye_link_sdk  —— BLE 中心接入（网关用）
+#   · oneye_dev_sdk   —— 云链路 / 影子 / creds 分区
 #
 # ⛔ 本工程**不 include ADF**（与 GAW01 同口径）：零音频依赖（喇叭由 4G 模组自己播）。
 #
@@ -27,17 +27,17 @@ else()
     get_filename_component(_oneye_root "${CMAKE_CURRENT_LIST_DIR}/../../../.." ABSOLUTE)
 endif()
 
-set(_oneye_link_dir    "${_oneye_root}/components/oneye-link-sdk")
-set(_oneye_dev_sdk_dir "${_oneye_root}/components/oneye-dev-sdk")
+set(_oneye_link_dir    "${_oneye_root}/../oneye_link_sdk")
+set(_oneye_dev_sdk_dir "${_oneye_root}/../oneye_dev_sdk")
 
 if(NOT EXISTS "${_oneye_link_dir}/CMakeLists.txt")
     message(FATAL_ERROR
-        "找不到 oneye-link-sdk：${_oneye_link_dir}\n"
+        "找不到 oneye_link_sdk：${_oneye_link_dir}\n"
         "  → 请设置 ADF_PATH=<repo>/embedded/esp-adf，或确认组件目录存在。")
 endif()
 if(NOT EXISTS "${_oneye_dev_sdk_dir}/CMakeLists.txt")
     message(FATAL_ERROR
-        "找不到 oneye-dev-sdk：${_oneye_dev_sdk_dir}\n"
+        "找不到 oneye_dev_sdk：${_oneye_dev_sdk_dir}\n"
         "  → 甲型网关要用 creds 分区凭据 + 影子/status 面上云，缺该组件无法构建。")
 endif()
 
@@ -66,23 +66,23 @@ project(bedrail_GAW02)
 # =============================================================================
 # MQTT 收发缓冲注入（与 GAW01 逐字同口径，⛔ 不改 SDK 源码）
 #
-# `components/oneye-dev-sdk/src/internal/oneye_mqtt.c` 里两处 `#ifndef` 守卫缺省
+# `../oneye_dev_sdk/src/internal/oneye_mqtt.c` 里两处 `#ifndef` 守卫缺省
 # RX = 65568 B / TXQ = 16384 B —— 本板按 GAW01 的实测口径取 2048 / 4096（键在
 # main/Kconfig.projbuild，唯一事实源）。
 # ⚠️ 目标名写错必须构建期失败（⛔ 不 `if(TARGET)` 静默跳过）。
 # =============================================================================
-if(NOT TARGET __idf_oneye-dev-sdk)
+if(NOT TARGET __idf_oneye_dev_sdk)
     message(FATAL_ERROR
-        "找不到 SDK 组件目标 `__idf_oneye-dev-sdk` ⇒ MQTT RX/TXQ 编译定义注入点失效。\n"
-        "  检查 EXTRA_COMPONENT_DIRS 是否仍把 oneye-dev-sdk 作为组件挂上。")
+        "找不到 SDK 组件目标 `__idf_oneye_dev_sdk` ⇒ MQTT RX/TXQ 编译定义注入点失效。\n"
+        "  检查 EXTRA_COMPONENT_DIRS 是否仍把 oneye_dev_sdk 作为组件挂上。")
 endif()
-target_compile_definitions(__idf_oneye-dev-sdk PRIVATE
+target_compile_definitions(__idf_oneye_dev_sdk PRIVATE
     ONEYE_MQTT_RX_BUF_BYTES=${CONFIG_ONEYE_FW_MQTT_RX_BUF_BYTES}
     ONEYE_MQTT_TXQ_BYTES=${CONFIG_ONEYE_FW_MQTT_TXQ_BYTES}
     ONEYE_MQTT_SEND_FAIL_LIMIT=${CONFIG_ONEYE_FW_MQTT_SEND_FAIL_LIMIT}
     ONEYE_MQTT_RETRY_BASE_MS=${CONFIG_ONEYE_FW_MQTT_RETRY_BASE_MS})
 message(STATUS "bedrail_GAW02: MQTT RX=${CONFIG_ONEYE_FW_MQTT_RX_BUF_BYTES} B / "
-               "TXQ=${CONFIG_ONEYE_FW_MQTT_TXQ_BYTES} B（注入 oneye-dev-sdk；⛔ 未改 SDK 源码）")
+               "TXQ=${CONFIG_ONEYE_FW_MQTT_TXQ_BYTES} B（注入 oneye_dev_sdk；⛔ 未改 SDK 源码）")
 message(STATUS "bedrail_GAW02: 上行 = 4G（A7670E）；摄像头局域网预览 = SoftAP（可选，CONFIG_ONEYE_GAW02_CAM_ENABLE）")
 
 # =============================================================================

@@ -45,7 +45,7 @@ idf_component_register(SRCS "korvo2_oneye_main.c"
                             "sntp_boot.c"
                        INCLUDE_DIRS "."
                        EMBED_FILES ${_oneye_cert_files}
-                       REQUIRES oneye-dev-sdk
+                       REQUIRES oneye_dev_sdk
                                 audio_board
                                 audio_hal
                                 audio_pipeline

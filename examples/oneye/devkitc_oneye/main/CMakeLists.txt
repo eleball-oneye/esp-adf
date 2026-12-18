@@ -78,7 +78,7 @@ idf_component_register(
     #       防御（旧值下恒不触发，现在**正好生效**）⇒ 交给 mbedtls 的仍是同一份 PEM 字节；
     #     · ⛔ 不新增文件、不改任何一帧、不改档位判定。
     EMBED_TXTFILES ${_oneye_cert_files}
-    REQUIRES oneye-dev-sdk
+    REQUIRES oneye_dev_sdk
              esp_wifi
              esp_netif
              esp_event
@@ -104,7 +104,7 @@ endif()
 # ——这是最难在产线上被发现的一类事故。所以这里把它做成**编不过**，而不是靠人记得。
 #
 # 🔴 **符号名订正（2026-10-10，本工程）**：`korvo2_oneye/main/CMakeLists.txt:116` 写的是
-#    `CONFIG_ONEYE_DEV_CREDS_REQUIRED`，而 SDK 的 Kconfig（`components/oneye-dev-sdk/Kconfig:25`）
+#    `CONFIG_ONEYE_DEV_CREDS_REQUIRED`，而 SDK 的 Kconfig（`../oneye_dev_sdk/Kconfig:25`）
 #    定义的符号是 **`ONEYE_DEV_CREDS_REQUIRED`** ⇒ 生成物里的名字是
 #    **`CONFIG_ONEYE_DEV_CREDS_REQUIRED`**。那个门禁因此**从未生效**（恒为假）。
 #    本工程按**正确的符号名**书写 ⇒ 门禁真的会拦（负向对照见 README §6）。

@@ -10,14 +10,14 @@
 #     · 它的 `app_main()` 无条件调 `audio_board_init()`（ADF 板级，需要 ES8311/ES7210/TCA9554）；
 #     · `main/board_expect.h` 是 **Korvo-2 板级参数的编译期断言**（I2S/I2C/PA/按键阈值……）；
 #     · `CONFIG_ONEYE_FW_SELFTEST_STRICT=y`（缺省）时板级自检失败即**死等**（`while(1)`）。
-#   ⇒ 本工程只保留**零音频依赖**的那一层（配网件 + oneye-dev-sdk），上表的板级件一律不引。
+#   ⇒ 本工程只保留**零音频依赖**的那一层（配网件 + oneye_dev_sdk），上表的板级件一律不引。
 #
 # ⛔ 本工程**不 include ADF**：`include($ENV{ADF_PATH}/CMakeLists.txt)` 做了两件事 ——
 #    ① `set(EXTRA_COMPONENT_DIRS … $ENV{ADF_PATH}/components)`（把 ADF **整棵组件树**挂上来）；
 #    ② `set(ENV{IDF_PATH} "$ENV{ADF_PATH}/esp-idf/")`（⚠️ 把 IDF 换成 ADF 自带的 fork）
 #       ＋ 挂上 ADF 的 `project_include.cmake`（它要求 `CONFIG_ESP32_S3_KORVO2_V3_BOARD=y`
 #       之类的**板卡选择**）。
-#    ⇒ 本工程**两条都不取**，只把**唯一需要的那个组件**（oneye-dev-sdk）单独挂上来。
+#    ⇒ 本工程**两条都不取**，只把**唯一需要的那个组件**（oneye_dev_sdk）单独挂上来。
 #
 # 🔴 **为什么是"只挂一个组件"而不是"挂 components/ 整目录"（实测踩到，⛔ 别改回去）**：
 #    IDF 会把 `EXTRA_COMPONENT_DIRS` 里**每一个**组件都加入构建（不是"按需求拉取"）
@@ -40,18 +40,18 @@
 # =============================================================================
 cmake_minimum_required(VERSION 3.16)
 
-# ★ 组件搜索路径：**只**加 `oneye-dev-sdk` 这一个组件目录（理由见上）。
+# ★ 组件搜索路径：**只**加 `oneye_dev_sdk` 这一个组件目录（理由见上）。
 # ⚠️ 必须在 `project()` **之前**设置（IDF 在 project() 里才展开组件需求）。
 if(NOT DEFINED ENV{ADF_PATH})
     message(FATAL_ERROR
-        "ADF_PATH 未导出 ⇒ 找不到本仓组件 oneye-dev-sdk（它在 $ADF_PATH/components/oneye-dev-sdk）。\n"
+        "ADF_PATH 未导出 ⇒ 找不到本仓组件 oneye_dev_sdk（它在 $ADF_PATH/../oneye_dev_sdk）。\n"
         "  请先：export ADF_PATH=<repo>/embedded/esp-adf\n"
         "  ⚠️ 缺该变量时组件管理器行为会变（历史事故：删/不解析 managed_components）。")
 endif()
-set(_oneye_sdk_dir "$ENV{ADF_PATH}/components/oneye-dev-sdk")
+set(_oneye_sdk_dir "$ENV{ADF_PATH}/../oneye_dev_sdk")
 if(NOT EXISTS "${_oneye_sdk_dir}/CMakeLists.txt")
     message(FATAL_ERROR
-        "在 ${_oneye_sdk_dir} 找不到 oneye-dev-sdk 组件 ⇒ ADF_PATH 指向的不是本仓的 esp-adf。")
+        "在 ${_oneye_sdk_dir} 找不到 oneye_dev_sdk 组件 ⇒ ADF_PATH 指向的不是本仓的 esp-adf。")
 endif()
 list(APPEND EXTRA_COMPONENT_DIRS "${_oneye_sdk_dir}")
 
@@ -62,7 +62,7 @@ project(devkitc_oneye)
 # =============================================================================
 # 🔴 2026-10-20〔`mqtt client alloc failed` 批〕MQTT 收发缓冲注入（⛔ 不改 SDK 源码）
 #
-# 判据与成因：`components/oneye-dev-sdk/src/internal/oneye_mqtt.c:58-65` 里两处 `#ifndef` 守卫
+# 判据与成因：`../oneye_dev_sdk/src/internal/oneye_mqtt.c:58-65` 里两处 `#ifndef` 守卫
 #   缺省 RX = `ONEYE_MQTT_PAYLOAD_MAX + 32u` = **65568 B**、TXQ = **16384 B**；乙型 devkitc 入网后
 #   free heap 只剩 ~7 KB ⇒ `oneye_mqtt_new()` 必失败（真机 11/11 `mqtt client alloc failed`）。
 # 用户 2026-10-20 裁定：「RX/TXQ 4096｜允许 deinit BLE」。
@@ -72,13 +72,13 @@ project(devkitc_oneye)
 # ⚠️ 目标名写错必须**构建期失败**，⛔ 不许 `if(TARGET)` 静默跳过 —— 否则"改了却没生效"会被
 #   当成"改好了"（那正是本批要避免的形态）。
 # =============================================================================
-if(NOT TARGET __idf_oneye-dev-sdk)
+if(NOT TARGET __idf_oneye_dev_sdk)
     message(FATAL_ERROR
-        "找不到 SDK 组件目标 `__idf_oneye-dev-sdk` ⇒ MQTT RX/TXQ 编译定义注入点失效（⛔ 不静默跳过）。\n"
-        "  检查 EXTRA_COMPONENT_DIRS 是否仍把 oneye-dev-sdk 作为组件挂上，以及组件名是否改过。")
+        "找不到 SDK 组件目标 `__idf_oneye_dev_sdk` ⇒ MQTT RX/TXQ 编译定义注入点失效（⛔ 不静默跳过）。\n"
+        "  检查 EXTRA_COMPONENT_DIRS 是否仍把 oneye_dev_sdk 作为组件挂上，以及组件名是否改过。")
 endif()
-target_compile_definitions(__idf_oneye-dev-sdk PRIVATE
+target_compile_definitions(__idf_oneye_dev_sdk PRIVATE
     ONEYE_MQTT_RX_BUF_BYTES=${CONFIG_ONEYE_FW_MQTT_RX_BUF_BYTES}
     ONEYE_MQTT_TXQ_BYTES=${CONFIG_ONEYE_FW_MQTT_TXQ_BYTES})
 message(STATUS "devkitc_oneye: MQTT RX=${CONFIG_ONEYE_FW_MQTT_RX_BUF_BYTES} B / "
-               "TXQ=${CONFIG_ONEYE_FW_MQTT_TXQ_BYTES} B（注入 oneye-dev-sdk；⛔ 未改 SDK 源码）")
+               "TXQ=${CONFIG_ONEYE_FW_MQTT_TXQ_BYTES} B（注入 oneye_dev_sdk；⛔ 未改 SDK 源码）")

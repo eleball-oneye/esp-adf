@@ -85,8 +85,8 @@ if [[ -z "${ADF_PATH:-}" ]]; then
     echo "错误：ADF_PATH 未导出（缺它会触发组件管理器行为差异）—— 请先 export ADF_PATH=<repo>/embedded/esp-adf" >&2
     exit 2
 fi
-if [[ ! -d "$ADF_PATH/components/oneye-dev-sdk" ]]; then
-    echo "错误：$ADF_PATH/components/oneye-dev-sdk 不存在 —— ADF_PATH 指向的不是本仓的 esp-adf" >&2
+if [[ ! -d "$ADF_PATH/../oneye_dev_sdk" ]]; then
+    echo "错误：$ADF_PATH/../oneye_dev_sdk 不存在 —— ADF_PATH 指向的不是本仓的 esp-adf" >&2
     exit 2
 fi
 

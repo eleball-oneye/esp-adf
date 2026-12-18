@@ -6,8 +6,8 @@
 #     · SUBDEV   温感子设备模拟器（COM13）：BLE 外设，模拟 T31 广播/GATT/帧
 #
 # 两个组件（**按路径**挂，不是注册表组件）：
-#   · oneye-link-sdk  —— BLE 中心接入（网关用）
-#   · oneye-dev-sdk   —— 云链路 / 影子 / 配网件依赖（甲型 creds 分区 + 上云）
+#   · oneye_link_sdk  —— BLE 中心接入（网关用）
+#   · oneye_dev_sdk   —— 云链路 / 影子 / 配网件依赖（甲型 creds 分区 + 上云）
 #
 # ⛔ 本工程**不 include ADF**（与 devkitc_oneye 同口径）：`include($ENV{ADF_PATH}/CMakeLists.txt)`
 #    会把 ADF **整棵组件树**挂上来并把 IDF_PATH 换成 ADF 自带 fork；本工程零音频依赖，
@@ -33,17 +33,17 @@ else()
     get_filename_component(_oneye_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 endif()
 
-set(_oneye_link_dir    "${_oneye_root}/components/oneye-link-sdk")
-set(_oneye_dev_sdk_dir "${_oneye_root}/components/oneye-dev-sdk")
+set(_oneye_link_dir    "${_oneye_root}/../oneye_link_sdk")
+set(_oneye_dev_sdk_dir "${_oneye_root}/../oneye_dev_sdk")
 
 if(NOT EXISTS "${_oneye_link_dir}/CMakeLists.txt")
     message(FATAL_ERROR
-        "找不到 oneye-link-sdk：${_oneye_link_dir}\n"
+        "找不到 oneye_link_sdk：${_oneye_link_dir}\n"
         "  → 请设置 ADF_PATH=<repo>/embedded/esp-adf，或确认 ${_oneye_root}/components/ 下该组件存在。")
 endif()
 if(NOT EXISTS "${_oneye_dev_sdk_dir}/CMakeLists.txt")
     message(FATAL_ERROR
-        "找不到 oneye-dev-sdk：${_oneye_dev_sdk_dir}\n"
+        "找不到 oneye_dev_sdk：${_oneye_dev_sdk_dir}\n"
         "  → 甲型网关要用 creds 分区凭据 + 影子/status 面上云，缺该组件无法构建。\n"
         "  → 请设置 ADF_PATH=<repo>/embedded/esp-adf，或确认组件目录存在。")
 endif()
@@ -70,18 +70,18 @@ project(thermometer_t31)
 # =============================================================================
 # MQTT 收发缓冲注入（与 devkitc_oneye 逐字同口径，⛔ 不改 SDK 源码）
 #
-# `components/oneye-dev-sdk/src/internal/oneye_mqtt.c` 里两处 `#ifndef` 守卫缺省
+# `../oneye_dev_sdk/src/internal/oneye_mqtt.c` 里两处 `#ifndef` 守卫缺省
 # RX = 65568 B / TXQ = 16384 B —— 本板（BLE 双角色 + TLS + 8 MB PSRAM 但内部堆有限）
 # 按用户 2026-10-20 裁定取 **4096 / 4096**（键在 main/Kconfig.projbuild，唯一事实源）。
 # ⚠️ 目标名写错必须构建期失败（⛔ 不 `if(TARGET)` 静默跳过：那会让"改了没生效"看起来像"改好了"）。
 # =============================================================================
-if(NOT TARGET __idf_oneye-dev-sdk)
+if(NOT TARGET __idf_oneye_dev_sdk)
     message(FATAL_ERROR
-        "找不到 SDK 组件目标 `__idf_oneye-dev-sdk` ⇒ MQTT RX/TXQ 编译定义注入点失效。\n"
-        "  检查 EXTRA_COMPONENT_DIRS 是否仍把 oneye-dev-sdk 作为组件挂上。")
+        "找不到 SDK 组件目标 `__idf_oneye_dev_sdk` ⇒ MQTT RX/TXQ 编译定义注入点失效。\n"
+        "  检查 EXTRA_COMPONENT_DIRS 是否仍把 oneye_dev_sdk 作为组件挂上。")
 endif()
-target_compile_definitions(__idf_oneye-dev-sdk PRIVATE
+target_compile_definitions(__idf_oneye_dev_sdk PRIVATE
     ONEYE_MQTT_RX_BUF_BYTES=${CONFIG_ONEYE_FW_MQTT_RX_BUF_BYTES}
     ONEYE_MQTT_TXQ_BYTES=${CONFIG_ONEYE_FW_MQTT_TXQ_BYTES})
 message(STATUS "thermometer_t31: MQTT RX=${CONFIG_ONEYE_FW_MQTT_RX_BUF_BYTES} B / "
-               "TXQ=${CONFIG_ONEYE_FW_MQTT_TXQ_BYTES} B（注入 oneye-dev-sdk；⛔ 未改 SDK 源码）")
+               "TXQ=${CONFIG_ONEYE_FW_MQTT_TXQ_BYTES} B（注入 oneye_dev_sdk；⛔ 未改 SDK 源码）")
